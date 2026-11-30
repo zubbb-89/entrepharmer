@@ -74,7 +74,7 @@ def scan_promotional_text(text: str, lead: Optional[Dict[str, Any]] = None) -> D
 
     # 2. Competitor Brand Disparagement / Unauthorized Rival Naming (UCPMP Clause 6)
     disparage_patterns = [
-        r"\b(?:inferior|toxic|useless|obsolete|dangerous|substandard)\s+(?:to|than|compared\s+to)?\s*[A-Za-z0-9\-]*",
+        r"\b(?:inferior|toxic|useless|obsolete|dangerous|substandard)\b(?:\s+(?:to|than|compared\s+to)\s+[A-Za-z0-9\-]+)?",
         r"\bfails\s+(?:against|compared\s+to)\b",
     ]
     for pat in disparage_patterns:

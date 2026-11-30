@@ -165,7 +165,7 @@ export default function ComplianceAudit() {
                 disabled={scanning}
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold"
               >
-                <Sparkles size={13} /> Fix with AI
+                <Sparkles size={13} /> Rewrite Compliantly
               </button>
             )}
           </div>

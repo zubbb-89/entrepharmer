@@ -2,7 +2,7 @@ import React, { useState, useEffect, createContext, useContext } from 'react'
 import { BrowserRouter, Routes, Route, NavLink, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, Users, Target, BarChart2, Settings, Shield,
-  Bell, ChevronDown, FlaskConical, LogOut, Menu, X
+  Bell, ChevronDown, FlaskConical, Menu, ShieldCheck, UserCheck
 } from 'lucide-react'
 import { getNotifications, markNotificationRead, getReps } from './api/client.js'
 import NotificationDrawer from './components/NotificationDrawer.jsx'
@@ -153,7 +153,10 @@ function TopBar({ onMenuClick }) {
             className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-sm text-slate-300 hover:border-teal-600 transition-colors"
           >
             <span className={`w-2 h-2 rounded-full ${role === 'Sales Manager' ? 'bg-teal-400' : 'bg-amber-400'}`} />
-            <span>{role === 'Sales Manager' ? '👔 Sales Manager' : `👤 ${repName || 'Select Rep'}`}</span>
+            {role === 'Sales Manager'
+              ? <ShieldCheck size={15} className="text-teal-400" />
+              : <UserCheck size={15} className="text-amber-400" />}
+            <span>{role === 'Sales Manager' ? 'Sales Manager' : (repName || 'Select Rep')}</span>
             <ChevronDown size={14} />
           </button>
 
@@ -162,10 +165,11 @@ function TopBar({ onMenuClick }) {
               <div className="p-2 space-y-1">
                 <button
                   onClick={() => handleRoleSwitch('Sales Manager')}
-                  className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-colors
+                  className={`w-full text-left px-3 py-2 rounded-lg text-sm flex items-center gap-2 transition-colors
                     ${role === 'Sales Manager' ? 'bg-teal-600/20 text-teal-400' : 'text-slate-300 hover:bg-slate-700'}`}
                 >
-                  👔 Sales Manager <span className="text-xs text-slate-500">(Full access)</span>
+                  <ShieldCheck size={15} className="text-teal-400 flex-shrink-0" />
+                  <span>Sales Manager <span className="text-xs text-slate-500">(Full access)</span></span>
                 </button>
                 <div className="border-t border-slate-700 my-1" />
                 <p className="px-3 py-1 text-xs text-slate-500 uppercase tracking-wider">Sales Representatives</p>
@@ -173,11 +177,11 @@ function TopBar({ onMenuClick }) {
                   <button
                     key={rep.id}
                     onClick={() => { handleRoleSwitch('Sales Representative'); handleRepSelect(rep) }}
-                    className={`w-full text-left px-3 py-2 rounded-lg text-xs transition-colors
+                    className={`w-full text-left px-3 py-2 rounded-lg text-xs flex items-center gap-2 transition-colors
                       ${role === 'Sales Representative' && repId === rep.id ? 'bg-amber-600/20 text-amber-400' : 'text-slate-300 hover:bg-slate-700'}`}
                   >
-                    👤 {rep.name}
-                    <span className="text-slate-500 ml-1">· {rep.territory}</span>
+                    <UserCheck size={13} className="text-slate-400 flex-shrink-0" />
+                    <span className="truncate">{rep.name} <span className="text-slate-500">· {rep.territory}</span></span>
                   </button>
                 ))}
               </div>
@@ -215,7 +219,7 @@ function Layout({ children }) {
     <div className="min-h-screen flex flex-col">
       <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       <TopBar onMenuClick={() => setSidebarOpen(true)} />
-      <main className="lg:ml-64 mt-14 flex-1 p-4 md:p-6 pb-16">
+      <main className="lg:ml-64 mt-14 flex-1 p-4 md:p-6 pb-24">
         {children}
       </main>
       {/* Persistent compliance footer */}

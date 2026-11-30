@@ -70,8 +70,8 @@ def recommend_reps_for_lead(conn, lead_id: int, top_n: int = 3) -> Optional[Dict
         rel_score = 100.0 if has_rel else 30.0
         rel_note = "Existing account familiarity" if has_rel else "Net-new account"
 
-        # 6. Win rate
-        win_score = round(min(100.0, float(rep["win_rate"]) * 100.0), 1)
+        # 6. Win rate (scaled relative to 50% enterprise B2B benchmark)
+        win_score = round(min(100.0, (float(rep["win_rate"]) / 0.50) * 100.0), 1)
         win_note = f"{rep['win_rate'] * 100:.0f}% historical win rate"
 
         factors = {

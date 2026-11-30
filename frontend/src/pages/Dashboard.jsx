@@ -119,7 +119,7 @@ export default function Dashboard() {
             ['Accuracy', `${(mlMetrics.accuracy * 100).toFixed(1)}%`],
             ['ROC-AUC', mlMetrics.roc_auc?.toFixed(3)],
             ['F1', mlMetrics.f1?.toFixed(3)],
-            ['Training Samples', mlMetrics.training_samples],
+            ['Holdout Split', `${mlMetrics.training_samples} train / ${mlMetrics.test_samples} test`],
           ].map(([k, v]) => (
             <div key={k} className="text-center">
               <p className="text-xs text-slate-400">{k}</p>

@@ -18,19 +18,21 @@ def get_analytics_overview(
 
     total_leads = len(leads)
     hot_leads = sum(1 for l in leads if l["priority_tier"] == "Hot")
+    open_leads = [l for l in leads if l["stage"] not in ("Closed Won", "Closed Lost")]
     pipeline_value = round(sum(float(l["estimated_value_lakhs"]) for l in leads), 1)
+    open_pipeline_value = round(sum(float(l["estimated_value_lakhs"]) for l in open_leads), 1)
     weighted_value = round(
-        sum(float(l["estimated_value_lakhs"]) * float(l["ml_probability"]) for l in leads), 1
+        sum(float(l["estimated_value_lakhs"]) * (float(l["conversion_score"]) / 100.0) for l in open_leads),
+        1,
     )
     avg_score = round(
         sum(float(l["conversion_score"]) for l in leads) / total_leads, 1
     ) if total_leads else 0.0
 
     won_count = sum(1 for l in leads if l["stage"] == "Closed Won")
-    closed_count = sum(1 for l in leads if l["stage"] in ("Closed Won", "Closed Lost"))
-    conversion_rate = round((won_count / closed_count) * 100.0, 1) if closed_count else (
-        round((won_count / total_leads) * 100.0, 1) if total_leads else 0.0
-    )
+    lost_count = sum(1 for l in leads if l["stage"] == "Closed Lost")
+    closed_count = won_count + lost_count
+    conversion_rate = round((won_count / closed_count) * 100.0, 1) if closed_count else 0.0
 
     stalled_deals = [
         {
@@ -120,9 +122,13 @@ def get_analytics_overview(
             "total_leads": total_leads,
             "hot_leads": hot_leads,
             "pipeline_value_lakhs": pipeline_value,
+            "open_pipeline_value_lakhs": open_pipeline_value,
             "weighted_pipeline_lakhs": weighted_value,
+            "conversion_forecast_lakhs": weighted_value,
             "avg_conversion_score": avg_score,
             "conversion_rate": conversion_rate,
+            "closed_won_count": won_count,
+            "closed_lost_count": lost_count,
             "stalled_deals_count": len(stalled_deals),
             "opted_in_rate": opted_in_rate,
         },

@@ -221,7 +221,7 @@ function EmailSection({ lead }) {
               className="flex items-center gap-1.5 px-3 py-1.5 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold disabled:opacity-40 transition-colors"
             >
               {fixing ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
-              Fix with AI
+              Rewrite Compliantly
             </button>
           )}
           {data && !data.blocked && <span className="ml-auto text-xs text-slate-500">via {data.ai_provider}</span>}

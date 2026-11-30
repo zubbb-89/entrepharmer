@@ -75,7 +75,7 @@ def generate_historical_dataset(num_rows: int = 500) -> pd.DataFrame:
         urg = float(np.round(rng.uniform(0.25, 0.98), 2))
         eng = float(np.round(rng.uniform(0.20, 0.98), 2))
         dm = int(rng.choice([1, 2, 3], p=[0.20, 0.40, 0.40]))
-        consent = int(rng.choice([0, 1], p=[0.32, 0.68]))
+        consent = int(rng.choice([0, 1], p=[0.35, 0.65]))
         days_since = int(rng.integers(1, 30))
 
         seg_s = SEGMENT_MAP[seg]
@@ -83,18 +83,18 @@ def generate_historical_dataset(num_rows: int = 500) -> pd.DataFrame:
         src_s = SOURCE_SCORE_MAP[src]
 
         logit = (
-            -5.8
-            + 0.022 * val
-            + 0.0014 * beds
-            + 2.5 * urg
-            + 2.6 * eng
-            + 0.70 * dm
-            + 0.90 * consent
-            + 0.9 * seg_s
-            + 0.8 * ta_s
+            -10.8
+            + 0.028 * val
+            + 0.0018 * beds
+            + 3.2 * urg
+            + 3.2 * eng
+            + 0.85 * dm
+            + 1.1 * consent
+            + 1.0 * seg_s
+            + 0.9 * ta_s
             + 1.1 * src_s
             - 0.03 * days_since
-            + rng.normal(0, 0.40)
+            + rng.normal(0, 1.25)
         )
         prob = 1.0 / (1.0 + np.exp(-logit))
         converted = int(prob >= 0.50)
@@ -156,7 +156,7 @@ class PharmaMLEngine:
         pipeline = Pipeline(
             [
                 ("scaler", StandardScaler()),
-                ("clf", LogisticRegression(max_iter=1000, random_state=42)),
+                ("clf", LogisticRegression(C=0.4, max_iter=1000, random_state=42)),
             ]
         )
         pipeline.fit(X_train, y_train)
@@ -232,12 +232,12 @@ class PharmaMLEngine:
 
         raw_factors = {
             "ml_propensity": round(ml_prob * 100.0, 1),
-            "deal_value_fit": round(min(100.0, (val / 100.0) * 100.0), 1),
+            "deal_value_fit": round(min(100.0, (val / 115.0) * 100.0), 1),
             "therapeutic_demand": round(THERAPEUTIC_DEMAND_MAP.get(ta, 0.70) * 100.0, 1),
-            "decision_maker_authority": round({1: 42.0, 2: 72.0, 3: 96.0}.get(dm, 65.0), 1),
+            "decision_maker_authority": round({1: 30.0, 2: 64.0, 3: 94.0}.get(dm, 60.0), 1),
             "engagement_urgency": round(((urg * 0.55) + (eng * 0.45)) * 100.0, 1),
             "segment_fit": round(SEGMENT_MAP.get(seg, 0.72) * 100.0, 1),
-            "compliance_readiness": 100.0 if consent == "Opted-In" else (60.0 if consent == "Transactional-Only" else (40.0 if consent == "Pending" else 15.0)),
+            "compliance_readiness": 100.0 if consent == "Opted-In" else (55.0 if consent == "Transactional-Only" else (35.0 if consent == "Pending" else 10.0)),
         }
 
         reasons = {

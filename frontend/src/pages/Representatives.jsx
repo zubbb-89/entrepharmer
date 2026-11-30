@@ -144,7 +144,7 @@ export default function Representatives() {
             className="flex items-center gap-2 px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-semibold transition-colors disabled:opacity-50"
           >
             {rebalancing ? <Loader2 size={14} className="animate-spin" /> : <Scale size={14} />}
-            Auto-Rebalance Overloaded Territories
+            Auto-Rebalance Overloaded Reps
           </button>
         ) : (
           <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-500/10 border border-amber-500/30 rounded-lg text-xs text-amber-300">

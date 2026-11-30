@@ -327,7 +327,7 @@ export default function LeadCapture() {
             onClick={loadBengaluruDemo}
             className="flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-teal-500/40 rounded-xl text-xs font-semibold text-teal-300 transition-colors"
           >
-            <Sparkles size={14} /> Load Bengaluru Oncology Demo Scenario
+            <Sparkles size={14} /> Load Bengaluru Oncology Demo
           </button>
           <button
             onClick={runBengaluruDemoPipeline}

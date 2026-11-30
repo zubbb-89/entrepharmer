@@ -1,7 +1,7 @@
 import json
 import os
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -131,6 +131,7 @@ def init_db() -> None:
                 engagement_score REAL NOT NULL DEFAULT 0.6,
                 decision_maker_level INTEGER NOT NULL DEFAULT 2,
                 consent_status TEXT NOT NULL DEFAULT 'Pending',
+                suppression_until TEXT NOT NULL DEFAULT '',
                 stage TEXT NOT NULL DEFAULT 'New',
                 days_in_stage INTEGER NOT NULL DEFAULT 1,
                 inquiry_notes TEXT NOT NULL DEFAULT '',
@@ -190,6 +191,16 @@ def init_db() -> None:
                     utc_now(),
                 ),
             )
+
+        # Safe migration for existing databases lacking suppression_until
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(leads)").fetchall()]
+        if "suppression_until" not in cols:
+            conn.execute("ALTER TABLE leads ADD COLUMN suppression_until TEXT NOT NULL DEFAULT ''")
+        default_sup = (datetime.now(timezone.utc) + timedelta(days=90)).isoformat()
+        conn.execute(
+            "UPDATE leads SET suppression_until = ? WHERE consent_status = 'Opted-Out' AND (suppression_until IS NULL OR suppression_until = '')",
+            (default_sup,),
+        )
         conn.commit()
     finally:
         conn.close()

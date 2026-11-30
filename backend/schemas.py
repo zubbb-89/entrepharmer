@@ -91,3 +91,14 @@ class CopilotChatRequest(BaseModel):
 class EmailDraftRequest(BaseModel):
     purpose: str = "Product Introduction & Discovery"
     tone: str = "Professional & Consultative"
+
+
+class ComplianceScanRequest(BaseModel):
+    text: str
+    lead_id: Optional[int] = None
+    auto_fix: bool = False
+
+
+class RebalanceRequest(BaseModel):
+    threshold_pct: int = Field(default=85, ge=50, le=100)
+    dry_run: bool = False

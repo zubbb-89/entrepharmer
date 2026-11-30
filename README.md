@@ -63,10 +63,11 @@ flowchart LR
 - Evaluates 10 seeded Indian Life Sciences sales reps across `territory_proximity`, `therapeutic_specialty`, `segment_expertise`, `workload_headroom`, `prior_relationship`, and `win_rate`.
 - Returns Top-3 recommendations (`GET /api/leads/{id}/recommendations`) with per-factor breakdowns and human-readable rationale (e.g., routing Bengaluru Oncology leads to `Dr. Kavitha Rao` at `4/12` capacity ahead of `Rohan Deshmukh` at `11/12` `Busy`).
 
-### Module 4: Consent-Gated GenAI Sales Copilot & Hard Compliance Lock
+### Module 4: Consent-Gated GenAI Sales Copilot & UCPMP / DPDP Compliance Guardrails
 - **3-Tier Zero-Crash Engine:** Automatically cascades from **Google Gemini (`gemini-2.5-flash`)** -> **Local Ollama** -> **Offline Deterministic NLP** with transparent `ai_provider` tagging.
-- **Capabilities:** Lead Summary, Pre-Call Meeting Brief, Next Best Action, Floating Pipeline Q&A Copilot Chat, and Email Drafts.
-- **Hard Compliance Lock:** Promotional email generation (`POST /api/leads/{id}/copilot/email`) is strictly blocked whenever `consent_status != "Opted-In"`, returning a clear compliance banner, writing `PROMO_EMAIL_BLOCKED` (`status: "BLOCKED"`) to `audit_logs`, and raising an alert in `notifications`.
+- **Capabilities:** Lead Summary, Pre-Call Meeting Brief, Next Best Action, Floating Pipeline Q&A Copilot Chat, Email Drafts, and **Export Executive Deal Brief (PDF/Print)** on Lead 360.
+- **UCPMP 2024/2025 Promotional Claim Scanner (`POST /api/compliance/scan-text`):** Automatically scans outreach drafts for unqualified safety claims (`"100% safe"`, `"no side effects"`, `"guaranteed cure"`), rival brand disparagement, prohibited HCP gifts/hospitality (`> ₹1,000`), and free sample violations (`> 12 packs/year` or missing signed HCP request), offering one-click **"Fix with AI"** remediation.
+- **DPDP Act 90-Day Opt-Out Suppression & Hard Compliance Lock:** Setting `consent_status = "Opted-Out"` activates a 90-day `suppression_until` lock that blocks both promotional email drafting (`PROMO_EMAIL_BLOCKED`) and re-consent spam requests (`DPDP_RECONSENT_BLOCKED`), writing every event to `audit_logs` and `notifications`.
 
 ### Module 5: Opportunity Pipeline & Stalled Deal Detection
 - Dual **Searchable/Filterable Table** and **Stage Kanban Board** (`New` -> `Qualified` -> `Assigned` -> `Proposal` -> `Negotiation` -> `Closed Won` / `Closed Lost`).
@@ -104,7 +105,8 @@ entrepharmer/
 │   ├── schemas.py                        # Pydantic v2 models
 │   ├── enrichment.py                     # Multimodal extractor + RapidFuzz deduplication/merge
 │   ├── ml_engine.py                      # scikit-learn LogisticRegression + 7-factor XAI
-│   ├── assignment.py                     # 6-factor Smart Rep Matcher + workload updates
+│   ├── assignment.py                     # 6-factor Smart Rep Matcher + Territory Rebalancing
+│   ├── compliance.py                     # UCPMP 2024/2025 claim scanner + DPDP 90-day suppression
 │   ├── genai_copilot.py                  # 3-tier AI copilot + Hard Compliance Lock
 │   └── analytics.py                      # KPIs, funnel, territories, rep workload, stalled deals
 └── frontend/
@@ -113,7 +115,7 @@ entrepharmer/
     └── src/
         ├── App.jsx                       # Enterprise shell, RBAC Switcher, Notification Bell
         ├── api/client.js                 # Axios client configured via VITE_API_URL
-        ├── components/                   # ScoreExplanationChart, DuplicateModal, CopilotChatWidget, NotificationDrawer
+        ├── components/                   # AgentPipelineStepper, ScoreExplanationChart, DuplicateModal, CopilotChatWidget, NotificationDrawer
         └── pages/                        # Dashboard, LeadCapture, Pipeline, LeadDetail, Representatives, ScoringConfig, ComplianceAudit
 ```
 
@@ -162,14 +164,24 @@ npm run dev
 
 ## Screenshots & Demo Walkthrough
 
-> Capture screenshots during live judging into `docs/screenshots/` (see [docs/screenshots/.gitkeep](docs/screenshots/.gitkeep)).
+### Executive Dashboard
+![EntrePharmer Executive Dashboard](docs/screenshots/dashboard.png)
 
-### 4-Minute Live Judge Demo Script (Using `demo/` Assets)
+### Live 5-Stage AI Agent Execution Trace (`/capture`)
+![EntrePharmer 5-Step AI Agent Execution Trace](docs/screenshots/lead_capture_trace.png)
+
+### Lead 360 & 7-Factor Explainable AI Breakdown (`/leads/:id`)
+![EntrePharmer Explainable AI Breakdown](docs/screenshots/lead_detail_xai.png)
+
+### UCPMP 2024/2025 Promotional Scanner & DPDP 90-Day Suppression (`/compliance`)
+![EntrePharmer UCPMP and DPDP Compliance Center](docs/screenshots/compliance_guardrails.png)
+
+### 3-Minute Live Judge Demo Script (Using `demo/` & One-Click Flows)
 1. **Executive Overview (`/`)**: Inspect the 6 KPI cards, `scikit-learn` model accuracy/ROC-AUC badge, 4 pipeline visualizations, and click **Run Stalled Opportunity Check**.
-2. **AI Lead Extraction & Smart Routing (`/capture` -> AI Extractor)**: Paste or upload [`demo/sample_inquiry_bengaluru.txt`](demo/sample_inquiry_bengaluru.txt), click **Extract Lead Fields with AI**, create the lead, open its **Lead 360** page, view the **XAI Score Breakdown**, and open **Rep Match** to observe **Dr. Kavitha Rao** (`4/12`, `Available`) recommended #1 ahead of **Rohan Deshmukh** (`11/12`, `Busy`).
-3. **Conference Card & Fuzzy Deduplication (`/capture` -> CSV Import)**: Upload [`demo/sample_leads.csv`](demo/sample_leads.csv) (or test [`demo/sample_conference_card.txt`](demo/sample_conference_card.txt)). Observe Row 1 (`Apex Oncology Institute Bengaluru`) automatically flagged as a duplicate of seeded `Apex Oncology Institute`, and click **Resolve** to inspect `DuplicateModal` (`Merge & Enrich` vs `Create Separate`).
-4. **Hard Compliance Lock (`/leads/:id` -> Copilot & `/compliance`)**: Switch any lead's consent status to `Opted-Out` and attempt **Draft Email**. Observe the red **COMPLIANCE LOCK** block and verify the newly recorded `PROMO_EMAIL_BLOCKED` (`BLOCKED`) entry inside **Compliance & Audit**.
-5. **Live Weight Tuning & RBAC (`/scoring` + Top Bar Switcher)**: Adjust qualification weights and click **Save Weights & Recalculate All Leads**, then switch the top-bar role to **Sales Representative** to verify scoped pipeline visibility and read-only governance protection.
+2. **One-Click 5-Step AI Trace (`/capture`)**: Click **Run 5-Step Demo Pipeline** (or upload [`demo/sample_inquiry_bengaluru.txt`](demo/sample_inquiry_bengaluru.txt)) to watch all 5 agent stages execute in real time with millisecond telemetry, then click **Open Lead 360 View**.
+3. **Explainable AI, Rep Match & PDF Brief (`/leads/:id`)**: Inspect the 7-factor **XAI Score**, review **Dr. Kavitha Rao** ranked #1 in **Rep Match**, and click **Export Executive Deal Brief (PDF/Print)**.
+4. **UCPMP 2024/2025 & DPDP Compliance (`/leads/:id` & `/compliance`)**: Test **Test UCPMP Violation** + **Fix with AI**, switch a lead to `Opted-Out` to activate **DPDP 90-Day Suppression**, verify blocked promo email & re-consent spam in **Compliance & Audit**, and test **Auto-Rebalance Overloaded Territories** on `/representatives`.
+5. **CSV Deduplication & RBAC (`/capture` + Top Bar Switcher)**: Upload [`demo/sample_leads.csv`](demo/sample_leads.csv) to resolve Row 1 duplicate (`Apex Oncology Institute`), and toggle the top-bar role to **Sales Representative** to verify scoped pipeline & read-only governance.
 
 ---
 

@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import {
-  Users, MapPin, Award, Briefcase, Loader2, CheckCircle, AlertTriangle, Edit3, Save, X, ShieldAlert
+  Users, MapPin, Award, Briefcase, Loader2, CheckCircle, AlertTriangle, Edit3, Save, X, ShieldAlert, Scale
 } from 'lucide-react'
-import { getReps, updateRep } from '../api/client.js'
+import { getReps, updateRep, rebalanceReps } from '../api/client.js'
 import { useRBAC } from '../App.jsx'
 
 const AVAILABILITY_OPTIONS = ['Available', 'Busy', 'On Leave']
@@ -26,6 +26,8 @@ export default function Representatives() {
   const [editCap, setEditCap] = useState(12)
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState(null)
+  const [rebalancePreview, setRebalancePreview] = useState(null)
+  const [rebalancing, setRebalancing] = useState(false)
 
   const load = async () => {
     setLoading(true)
@@ -70,6 +72,43 @@ export default function Representatives() {
     }
   }
 
+  const handlePreviewRebalance = async () => {
+    if (!isManager) {
+      setFeedback({ error: 'RBAC Restricted: Only Sales Managers can rebalance territories.' })
+      return
+    }
+    setRebalancing(true)
+    setFeedback(null)
+    try {
+      const res = await rebalanceReps({ threshold_pct: 85, dry_run: true })
+      setRebalancePreview(res.data)
+      if (res.data.moves_count === 0) {
+        setFeedback({ success: 'All territories are balanced (no overloaded reps > 85% with eligible moves).' })
+      }
+    } catch (e) {
+      setFeedback({ error: e.message })
+    } finally {
+      setRebalancing(false)
+    }
+  }
+
+  const handleApplyRebalance = async () => {
+    setRebalancing(true)
+    setFeedback(null)
+    try {
+      const res = await rebalanceReps({ threshold_pct: 85, dry_run: false })
+      setRebalancePreview(null)
+      await load()
+      setFeedback({
+        success: `Rebalanced ${res.data.moves_count} active lead(s) away from overloaded territories and logged audit events.`,
+      })
+    } catch (e) {
+      setFeedback({ error: e.message })
+    } finally {
+      setRebalancing(false)
+    }
+  }
+
   const territories = [...new Set(reps.map(r => r.territory))]
   const filtered = reps.filter(r => {
     if (filterTerritory && r.territory !== filterTerritory) return false
@@ -98,12 +137,65 @@ export default function Representatives() {
             Territory coverage, therapeutic specialties, win rates &amp; live workload balancing
           </p>
         </div>
-        {!isManager && (
+        {isManager ? (
+          <button
+            onClick={handlePreviewRebalance}
+            disabled={rebalancing}
+            className="flex items-center gap-2 px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-semibold transition-colors disabled:opacity-50"
+          >
+            {rebalancing ? <Loader2 size={14} className="animate-spin" /> : <Scale size={14} />}
+            Auto-Rebalance Overloaded Territories
+          </button>
+        ) : (
           <div className="flex items-center gap-2 px-3 py-1.5 bg-amber-500/10 border border-amber-500/30 rounded-lg text-xs text-amber-300">
             <ShieldAlert size={14} /> Read-Only Mode ({role})
           </div>
         )}
       </div>
+
+      {/* Rebalance Preview Banner */}
+      {rebalancePreview && rebalancePreview.moves_count > 0 && (
+        <div className="bg-slate-900 border border-teal-500/40 rounded-xl p-4 space-y-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-teal-300">
+                Workload Rebalance Preview ({rebalancePreview.moves_count} move{rebalancePreview.moves_count > 1 ? 's' : ''} proposed)
+              </h2>
+              <p className="text-xs text-slate-400">
+                Detected {rebalancePreview.overloaded_reps_count} rep(s) exceeding {rebalancePreview.threshold_pct}% capacity.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleApplyRebalance}
+                disabled={rebalancing}
+                className="px-3.5 py-1.5 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold disabled:opacity-50"
+              >
+                {rebalancing ? 'Applying…' : 'Confirm & Apply Rebalance'}
+              </button>
+              <button
+                onClick={() => setRebalancePreview(null)}
+                className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-300 rounded-lg text-xs"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+          <div className="space-y-2">
+            {rebalancePreview.moves.map(m => (
+              <div key={m.lead_id} className="p-2.5 bg-slate-800 rounded-lg text-xs flex items-center justify-between flex-wrap gap-2">
+                <div>
+                  <span className="font-semibold text-white">{m.organization_name}</span>
+                  <span className="text-slate-400 ml-2">({m.territory} · {m.therapeutic_area} · {m.stage})</span>
+                </div>
+                <div className="text-teal-300 font-medium">
+                  {m.from_rep_name} ({m.from_utilization_pct}%) → {m.to_rep_name} ({m.to_utilization_pct}%)
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

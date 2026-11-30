@@ -1,8 +1,14 @@
-import React, { useState, useRef } from 'react'
-import { Upload, FileText, Wand2, Loader2, CheckCircle, AlertTriangle, PlusCircle } from 'lucide-react'
-import { createLead, extractLead, extractLeadFile, importLeadsCSV, mergeLead } from '../api/client.js'
+import React, { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import {
+  Upload, FileText, Wand2, Loader2, CheckCircle, AlertTriangle, PlusCircle, Sparkles, Play
+} from 'lucide-react'
+import {
+  createLead, extractLead, extractLeadFile, importLeadsCSV, mergeLead,
+  getRepRecommendations, getCopilotNBA, scanComplianceText
+} from '../api/client.js'
 import DuplicateModal from '../components/DuplicateModal.jsx'
-import { useRBAC } from '../App.jsx'
+import AgentPipelineStepper from '../components/AgentPipelineStepper.jsx'
 
 const TERRITORIES = ['Bengaluru', 'Mumbai', 'Delhi NCR', 'Hyderabad', 'Chennai', 'Pune', 'Kolkata', 'Ahmedabad']
 const SEGMENTS = ['Hospital', 'Diagnostic Lab', 'Pharmacy Chain', 'Distributor', 'Research Institution', 'Specialty Clinic']
@@ -19,6 +25,40 @@ const BLANK_FORM = {
   consent_status: 'Pending', inquiry_notes: '',
 }
 
+const BENGALURU_DEMO_TEXT = `Apollo MedTech Multispecialty Hospital, Bengaluru
+Subject: Urgent Product Evaluation & Commercial Quote
+
+Hello EntrePharmer Commercial Team,
+
+Our 480-bed tertiary care oncology wing in Bengaluru is requesting an urgent Oncology Diagnostics Analyzer demo and commercial proposal for next quarter's expansion.
+
+Our estimated procurement budget is ₹45,00,000 (₹45 Lakhs), with committee review scheduled this month. We have opted in to receive technical dossiers and commercial scheduling emails regarding this inquiry.
+
+Signed,
+Dr. Kavitha Rao
+Head of Oncology Diagnostics
+Phone: +91-9845011223
+Email: kavitha.rao@apollomedtech-blr.example.in`
+
+const BENGALURU_DEMO_FORM = {
+  organization_name: 'Apollo MedTech Multispecialty Hospital, Bengaluru',
+  contact_name: 'Dr. Kavitha Rao',
+  contact_role: 'Head of Oncology Diagnostics',
+  email: 'kavitha.rao@apollomedtech-blr.example.in',
+  phone: '+91-9845011223',
+  territory: 'Bengaluru',
+  segment: 'Hospital',
+  therapeutic_area: 'Oncology',
+  source_channel: 'Email Inquiry',
+  estimated_value_lakhs: 45,
+  org_size_beds: 480,
+  urgency_score: 0.9,
+  engagement_score: 0.85,
+  decision_maker_level: 3,
+  consent_status: 'Opted-In',
+  inquiry_notes: 'Requesting urgent Oncology Diagnostics Analyzer demo and commercial proposal (₹45 Lakhs budget).',
+}
+
 function FieldRow({ label, children, required }) {
   return (
     <div>
@@ -33,12 +73,24 @@ function FieldRow({ label, children, required }) {
 const inp = "w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-teal-500"
 const sel = "w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-teal-500"
 
+const INITIAL_STEPS = () => ([
+  { status: 'pending', telemetry: '', ms: null },
+  { status: 'pending', telemetry: '', ms: null },
+  { status: 'pending', telemetry: '', ms: null },
+  { status: 'pending', telemetry: '', ms: null },
+  { status: 'pending', telemetry: '', ms: null },
+])
+
 export default function LeadCapture() {
-  const { role } = useRBAC()
+  const navigate = useNavigate()
   const [tab, setTab] = useState('form')
   const [form, setForm] = useState({ ...BLANK_FORM })
   const [submitting, setSubmitting] = useState(false)
   const [result, setResult] = useState(null)
+
+  // Live 5-step Agent Pipeline Stepper
+  const [agentSteps, setAgentSteps] = useState([])
+  const [tracedLead, setTracedLead] = useState(null)
 
   // CSV
   const [csvFile, setCsvFile] = useState(null)
@@ -50,13 +102,67 @@ export default function LeadCapture() {
   const [extractFile, setExtractFile] = useState(null)
   const [extractLoading, setExtractLoading] = useState(false)
   const [extracted, setExtracted] = useState(null)
+  const [extractProvider, setExtractProvider] = useState('')
 
   // Duplicate modal
-  const [dupModal, setDupModal] = useState(null) // { matchedLead, incomingPayload, ... }
-
-  const fileRef = useRef()
+  const [dupModal, setDupModal] = useState(null)
 
   const setField = (k, v) => setForm(f => ({ ...f, [k]: v }))
+
+  const updateStep = (idx, patch) => {
+    setAgentSteps(prev => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)))
+  }
+
+  const runPostCaptureStages = async (lead, step1Ms, step2Ms, dedupTelemetry) => {
+    // Step 2 & 3 complete from lead response
+    updateStep(1, { status: 'done', ms: step2Ms, telemetry: dedupTelemetry })
+    updateStep(2, { status: 'running', telemetry: 'Computing 7-factor XAI score & ML propensity…' })
+    const t3 = performance.now()
+    const mlPct = ((lead.ml_probability || 0) * 100).toFixed(1)
+    const factorCount = Object.keys(lead.score_breakdown || {}).length || 7
+    updateStep(2, {
+      status: 'done',
+      ms: Math.max(1, Math.round(performance.now() - t3)),
+      telemetry: `Score: ${Math.round(lead.conversion_score)}/100 (${lead.priority_tier}) · ML Propensity: ${mlPct}% · ${factorCount} XAI factors`,
+    })
+
+    // Step 4: 6-Factor Smart Rep Match
+    updateStep(3, { status: 'running', telemetry: 'Ranking sales reps across 6 weighted factors…' })
+    const t4 = performance.now()
+    let repTelemetry = 'Recommendations computed.'
+    try {
+      const recsRes = await getRepRecommendations(lead.id)
+      const top1 = recsRes.data?.recommendations?.[0]
+      if (top1) {
+        repTelemetry = `Top Match #1: ${top1.name} (${top1.territory}, ${top1.active_leads}/${top1.max_capacity} leads, ${top1.availability_status}) — ${top1.match_score}% match`
+      }
+    } catch { }
+    updateStep(3, {
+      status: 'done',
+      ms: Math.max(1, Math.round(performance.now() - t4)),
+      telemetry: repTelemetry,
+    })
+
+    // Step 5: UCPMP / DPDP Compliance & Next Best Action
+    updateStep(4, { status: 'running', telemetry: 'Running UCPMP 2024/2025 & DPDP compliance checks + NBA…' })
+    const t5 = performance.now()
+    let compText = `Consent: ${lead.consent_status}`
+    let nbaText = ''
+    try {
+      const [scanRes, nbaRes] = await Promise.all([
+        scanComplianceText({ text: lead.inquiry_notes || lead.organization_name, lead_id: lead.id }),
+        getCopilotNBA(lead.id),
+      ])
+      compText = `UCPMP: ${scanRes.data.status} (${scanRes.data.score}/100) · DPDP: ${lead.consent_status === 'Opted-Out' ? '90d Suppressed' : lead.consent_status}`
+      nbaText = nbaRes.data?.recommended_channel ? ` · NBA: ${nbaRes.data.recommended_channel} (via ${nbaRes.data.ai_provider})` : ''
+    } catch { }
+    updateStep(4, {
+      status: 'done',
+      ms: Math.max(1, Math.round(performance.now() - t5)),
+      telemetry: `${compText}${nbaText}`,
+    })
+    setTracedLead(lead)
+  }
 
   const handleSubmit = async (payload = form, forceCreate = false) => {
     if (!payload.organization_name || !payload.contact_name) {
@@ -65,10 +171,34 @@ export default function LeadCapture() {
     }
     setSubmitting(true)
     setResult(null)
+    setTracedLead(null)
+
+    const steps = INITIAL_STEPS()
+    setAgentSteps(steps)
+
+    // Stage 1: Omnichannel Capture
+    const t1 = performance.now()
+    updateStep(0, { status: 'running', telemetry: 'Validating B2B payload & normalizing territory…' })
+    const step1Ms = Math.max(2, Math.round(performance.now() - t1))
+    updateStep(0, {
+      status: 'done',
+      ms: step1Ms,
+      telemetry: `${payload.organization_name} · ${payload.territory} · ${payload.therapeutic_area} · ₹${payload.estimated_value_lakhs}L (${payload.source_channel})`,
+    })
+
+    // Stage 2: Enrichment & RapidFuzz Dedup + Create
+    updateStep(1, { status: 'running', telemetry: 'Scanning RapidFuzz similarity against pipeline…' })
+    const t2 = performance.now()
     try {
       const res = await createLead({ ...payload, force_create: forceCreate })
+      const step2Ms = Math.max(1, Math.round(performance.now() - t2))
       const data = res.data
       if (data.duplicate_detected) {
+        updateStep(1, {
+          status: 'warning',
+          ms: step2Ms,
+          telemetry: `Duplicate Flagged: ${data.similarity_score}% match with #${data.matched_lead.id} ${data.matched_lead.organization_name} (${data.match_reason})`,
+        })
         setDupModal({
           matchedLead: data.matched_lead,
           similarity_score: data.similarity_score,
@@ -76,10 +206,17 @@ export default function LeadCapture() {
           incomingPayload: { ...payload },
         })
       } else {
+        await runPostCaptureStages(
+          data.lead,
+          step1Ms,
+          step2Ms,
+          forceCreate ? 'Override applied — created distinct record.' : 'No fuzzy duplicate found (below threshold).'
+        )
         setResult({ success: true, lead: data.lead })
         setForm({ ...BLANK_FORM })
       }
     } catch (e) {
+      updateStep(1, { status: 'warning', telemetry: e.message })
       setResult({ error: e.message })
     } finally {
       setSubmitting(false)
@@ -88,10 +225,19 @@ export default function LeadCapture() {
 
   const handleMerge = async () => {
     if (!dupModal) return
+    const modalData = dupModal
     setDupModal(null)
     setSubmitting(true)
+    const t2 = performance.now()
     try {
-      const res = await mergeLead(dupModal.matchedLead.id, { ...dupModal.incomingPayload })
+      const res = await mergeLead(modalData.matchedLead.id, { ...modalData.incomingPayload })
+      const ms = Math.max(1, Math.round(performance.now() - t2))
+      await runPostCaptureStages(
+        res.data.lead,
+        3,
+        ms,
+        `Merged & enriched #${modalData.matchedLead.id} (interaction_count=${res.data.lead.interaction_count}).`
+      )
       setResult({ success: true, lead: res.data.lead, merged: true })
     } catch (e) { setResult({ error: e.message }) }
     finally { setSubmitting(false) }
@@ -102,6 +248,21 @@ export default function LeadCapture() {
     const payload = { ...dupModal.incomingPayload }
     setDupModal(null)
     await handleSubmit(payload, true)
+  }
+
+  const loadBengaluruDemo = () => {
+    setForm({ ...BENGALURU_DEMO_FORM })
+    setExtractText(BENGALURU_DEMO_TEXT)
+    setResult(null)
+    setAgentSteps([])
+    setTracedLead(null)
+    setTab('form')
+  }
+
+  const runBengaluruDemoPipeline = async () => {
+    setForm({ ...BENGALURU_DEMO_FORM })
+    setTab('form')
+    await handleSubmit({ ...BENGALURU_DEMO_FORM }, false)
   }
 
   const handleCSVUpload = async () => {
@@ -120,6 +281,7 @@ export default function LeadCapture() {
   const handleExtract = async () => {
     setExtractLoading(true)
     setExtracted(null)
+    setExtractProvider('')
     try {
       let res
       if (extractFile) {
@@ -131,13 +293,14 @@ export default function LeadCapture() {
         res = await extractLead({ raw_text: extractText })
       }
       setExtracted(res.data.extracted)
+      setExtractProvider(res.data.ai_provider || '')
     } catch (e) { setExtracted({ error: e.message }) }
     finally { setExtractLoading(false) }
   }
 
   const useExtracted = () => {
     if (!extracted) return
-    setForm(f => ({ ...BLANK_FORM, ...extracted }))
+    setForm({ ...BLANK_FORM, ...extracted })
     setTab('form')
     setExtracted(null)
     setExtractText('')
@@ -151,11 +314,37 @@ export default function LeadCapture() {
   ]
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-white">Lead Capture</h1>
-        <p className="text-sm text-slate-400">Omnichannel B2B lead intake with AI enrichment &amp; deduplication</p>
+    <div className="max-w-4xl mx-auto space-y-6">
+      <div className="flex items-start justify-between flex-wrap gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-white">Lead Capture</h1>
+          <p className="text-sm text-slate-400">Omnichannel B2B lead intake with AI enrichment, deduplication &amp; live agent trace</p>
+        </div>
+
+        {/* One-Click Live Demo Accelerator */}
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={loadBengaluruDemo}
+            className="flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-teal-500/40 rounded-xl text-xs font-semibold text-teal-300 transition-colors"
+          >
+            <Sparkles size={14} /> Load Bengaluru Oncology Demo Scenario
+          </button>
+          <button
+            onClick={runBengaluruDemoPipeline}
+            disabled={submitting}
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-teal-600 hover:bg-teal-500 rounded-xl text-xs font-semibold text-white transition-colors disabled:opacity-50"
+          >
+            <Play size={13} /> Run 5-Step Demo Pipeline
+          </button>
+        </div>
       </div>
+
+      {/* Live 5-Stage Agent Trace Stepper */}
+      <AgentPipelineStepper
+        stepsState={agentSteps}
+        activeLead={tracedLead}
+        onOpenLead={(id) => navigate(`/leads/${id}`)}
+      />
 
       {/* Tabs */}
       <div className="flex gap-1 bg-slate-800 rounded-xl p-1">
@@ -215,7 +404,7 @@ export default function LeadCapture() {
               <input className={inp} type="number" value={form.estimated_value_lakhs} onChange={e => setField('estimated_value_lakhs', parseFloat(e.target.value))} />
             </FieldRow>
             <FieldRow label="Org Size (Beds)">
-              <input className={inp} type="number" value={form.org_size_beds} onChange={e => setField('org_size_beds', parseInt(e.target.value))} />
+              <input className={inp} type="number" value={form.org_size_beds} onChange={e => setField('org_size_beds', parseInt(e.target.value, 10))} />
             </FieldRow>
             <FieldRow label="Consent Status">
               <select className={sel} value={form.consent_status} onChange={e => setField('consent_status', e.target.value)}>
@@ -223,7 +412,7 @@ export default function LeadCapture() {
               </select>
             </FieldRow>
             <FieldRow label="Decision Maker Level (1–3)">
-              <select className={sel} value={form.decision_maker_level} onChange={e => setField('decision_maker_level', parseInt(e.target.value))}>
+              <select className={sel} value={form.decision_maker_level} onChange={e => setField('decision_maker_level', parseInt(e.target.value, 10))}>
                 {DM_LEVELS.map(l => <option key={l} value={l}>Level {l}{l === 3 ? ' (C-Suite / Director)' : l === 2 ? ' (HOD / Manager)' : ' (Staff)'}</option>)}
               </select>
             </FieldRow>
@@ -241,8 +430,16 @@ export default function LeadCapture() {
             </div>
           )}
           {result?.success && (
-            <div className="flex items-center gap-2 p-3 bg-teal-500/10 border border-teal-500/30 rounded-lg text-teal-400 text-sm">
-              <CheckCircle size={16} /> Lead {result.merged ? 'merged successfully' : 'created successfully'} — Score: {Math.round(result.lead.conversion_score)}/100 ({result.lead.priority_tier})
+            <div className="flex items-center justify-between gap-2 p-3 bg-teal-500/10 border border-teal-500/30 rounded-lg text-teal-400 text-sm">
+              <span className="flex items-center gap-2">
+                <CheckCircle size={16} /> Lead {result.merged ? 'merged successfully' : 'created successfully'} — Score: {Math.round(result.lead.conversion_score)}/100 ({result.lead.priority_tier})
+              </span>
+              <button
+                onClick={() => navigate(`/leads/${result.lead.id}`)}
+                className="text-xs font-semibold underline hover:text-teal-300"
+              >
+                View Lead 360 →
+              </button>
             </div>
           )}
 
@@ -252,7 +449,7 @@ export default function LeadCapture() {
             className="w-full flex items-center justify-center gap-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl py-3 font-semibold transition-colors disabled:opacity-50"
           >
             {submitting ? <Loader2 size={18} className="animate-spin" /> : <PlusCircle size={18} />}
-            {submitting ? 'Processing…' : 'Create Lead & Run AI Scoring'}
+            {submitting ? 'Executing 5-Step AI Pipeline…' : 'Create Lead & Run AI Scoring'}
           </button>
         </div>
       )}
@@ -333,10 +530,18 @@ export default function LeadCapture() {
       {/* ── Tab: AI Extractor ── */}
       {tab === 'extract' && (
         <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-5 space-y-4">
-          <p className="text-sm text-slate-400">Paste inquiry text or upload a business card image / PDF. The AI extracts structured lead fields automatically.</p>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <p className="text-sm text-slate-400">Paste inquiry text or upload a business card image / PDF. The AI extracts structured lead fields automatically.</p>
+            <button
+              onClick={() => setExtractText(BENGALURU_DEMO_TEXT)}
+              className="text-xs px-2.5 py-1 bg-slate-700 hover:bg-slate-600 text-teal-300 rounded-lg"
+            >
+              Paste Bengaluru Inquiry Sample
+            </button>
+          </div>
 
           <textarea
-            className={`${inp} resize-none h-32`}
+            className={`${inp} resize-none h-36`}
             value={extractText}
             onChange={e => setExtractText(e.target.value)}
             placeholder="Paste email inquiry, conference note, or any free-form text about the lead…"
@@ -344,7 +549,7 @@ export default function LeadCapture() {
 
           <label className="flex items-center gap-3 border border-dashed border-slate-600 hover:border-teal-500 rounded-xl p-4 cursor-pointer transition-colors">
             <FileText size={20} className="text-slate-400" />
-            <span className="text-sm text-slate-400">{extractFile ? extractFile.name : 'Or attach business card (.jpg, .png, .pdf)'}</span>
+            <span className="text-sm text-slate-400">{extractFile ? extractFile.name : 'Or attach business card (.jpg, .png, .pdf, .txt)'}</span>
             <input type="file" accept="image/*,.pdf,.txt" className="hidden" onChange={e => setExtractFile(e.target.files[0])} />
           </label>
 
@@ -359,7 +564,10 @@ export default function LeadCapture() {
 
           {extracted && !extracted.error && (
             <div className="bg-slate-700/50 border border-teal-600/30 rounded-xl p-4 space-y-2">
-              <p className="text-xs font-semibold text-teal-400 uppercase tracking-wider">Extracted Fields</p>
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-teal-400 uppercase tracking-wider">Extracted Fields</p>
+                {extractProvider && <span className="text-xs text-slate-400">via {extractProvider}</span>}
+              </div>
               <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
                 {Object.entries(extracted).filter(([, v]) => v && v !== '').map(([k, v]) => (
                   <div key={k} className="flex gap-1">

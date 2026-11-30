@@ -10,7 +10,13 @@ from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, 
 from fastapi.middleware.cors import CORSMiddleware
 
 from analytics import get_analytics_overview
-from assignment import assign_rep_to_lead, recommend_reps_for_lead
+from assignment import assign_rep_to_lead, rebalance_overloaded_territories, recommend_reps_for_lead
+from compliance import (
+    compute_suppression_until,
+    fix_ucpmp_violations,
+    is_dpdp_suppressed,
+    scan_promotional_text,
+)
 from database import (
     TERRITORY_REGION_MAP,
     create_notification,
@@ -31,12 +37,14 @@ from genai_copilot import (
 from ml_engine import get_scoring_weights, ml_engine, rescore_all_leads
 from schemas import (
     AssignRepRequest,
+    ComplianceScanRequest,
     CopilotChatRequest,
     EmailDraftRequest,
     ExtractTextRequest,
     LeadCreate,
     LeadMergeRequest,
     LeadUpdate,
+    RebalanceRequest,
     RepUpdateRequest,
     ScoringConfigUpdate,
 )
@@ -180,6 +188,7 @@ def create_lead(
         weights = get_scoring_weights(conn)
         score, prob, tier, breakdown = ml_engine.score_lead(lead_dict, weights)
         now = utc_now()
+        sup_until = compute_suppression_until(90) if payload.consent_status == "Opted-Out" else ""
 
         cur = conn.execute(
             """
@@ -187,11 +196,11 @@ def create_lead(
                 organization_name, contact_name, contact_role, email, phone,
                 territory, region, segment, therapeutic_area, source_channel,
                 estimated_value_lakhs, org_size_beds, urgency_score, engagement_score,
-                decision_maker_level, consent_status, stage, days_in_stage,
+                decision_maker_level, consent_status, suppression_until, stage, days_in_stage,
                 inquiry_notes, conversion_score, ml_probability, priority_tier,
                 score_breakdown, assigned_rep_id, assignment_rationale,
                 interaction_count, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', 1, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', 1, ?, ?)
             """,
             (
                 payload.organization_name,
@@ -210,6 +219,7 @@ def create_lead(
                 payload.engagement_score,
                 payload.decision_maker_level,
                 payload.consent_status,
+                sup_until,
                 payload.stage,
                 payload.days_in_stage,
                 payload.inquiry_notes,
@@ -425,7 +435,60 @@ def update_lead(
 
         merged = dict(existing)
         updates = payload.model_dump(exclude_unset=True)
+
+        # DPDP Act 90-day suppression guard against re-consent spam (Opted-Out -> Pending / Transactional-Only)
+        if (
+            "consent_status" in updates
+            and existing["consent_status"] == "Opted-Out"
+            and is_dpdp_suppressed(merged)
+            and updates["consent_status"] in ("Pending", "Transactional-Only")
+        ):
+            sup_until = merged.get("suppression_until", "")
+            log_audit(
+                conn,
+                x_user_role,
+                "DPDP_RECONSENT_BLOCKED",
+                "lead",
+                lead_id,
+                "BLOCKED",
+                f"Blocked re-consent request to '{updates['consent_status']}' for {merged['organization_name']} during 90-day DPDP suppression (until {sup_until[:10]}).",
+            )
+            create_notification(
+                conn,
+                "DPDP Suppression Enforced",
+                f"Blocked re-consent change for {merged['organization_name']} until {sup_until[:10]}.",
+                "compliance",
+                lead_id,
+            )
+            conn.commit()
+            raise HTTPException(
+                status_code=403,
+                detail=f"DPDP Act 90-Day Suppression Active until {sup_until[:10]}: re-consent requests are blocked.",
+            )
+
         merged.update(updates)
+        if "consent_status" in updates:
+            if updates["consent_status"] == "Opted-Out":
+                merged["suppression_until"] = compute_suppression_until(90)
+                log_audit(
+                    conn,
+                    x_user_role,
+                    "DPDP_SUPPRESSION_ACTIVATED",
+                    "lead",
+                    lead_id,
+                    "INFO",
+                    f"DPDP 90-day opt-out suppression activated for {merged['organization_name']} until {merged['suppression_until'][:10]}.",
+                )
+                create_notification(
+                    conn,
+                    "DPDP 90-Day Suppression Activated",
+                    f"{merged['organization_name']} suppressed until {merged['suppression_until'][:10]}.",
+                    "compliance",
+                    lead_id,
+                )
+            elif updates["consent_status"] == "Opted-In":
+                merged["suppression_until"] = ""
+
         if "territory" in updates and "region" not in updates:
             merged["region"] = TERRITORY_REGION_MAP.get(merged["territory"], merged["region"])
 
@@ -438,7 +501,7 @@ def update_lead(
             SET organization_name = ?, contact_name = ?, contact_role = ?, email = ?, phone = ?,
                 territory = ?, region = ?, segment = ?, therapeutic_area = ?, source_channel = ?,
                 estimated_value_lakhs = ?, org_size_beds = ?, urgency_score = ?, engagement_score = ?,
-                decision_maker_level = ?, consent_status = ?, stage = ?, days_in_stage = ?,
+                decision_maker_level = ?, consent_status = ?, suppression_until = ?, stage = ?, days_in_stage = ?,
                 inquiry_notes = ?, conversion_score = ?, ml_probability = ?, priority_tier = ?,
                 score_breakdown = ?, updated_at = ?
             WHERE id = ?
@@ -460,6 +523,7 @@ def update_lead(
                 merged["engagement_score"],
                 merged["decision_maker_level"],
                 merged["consent_status"],
+                merged.get("suppression_until", ""),
                 merged["stage"],
                 merged["days_in_stage"],
                 merged["inquiry_notes"],
@@ -594,6 +658,115 @@ def copilot_chat(payload: CopilotChatRequest):
     conn = get_connection()
     try:
         return answer_pipeline_question(conn, payload.question, payload.role, payload.rep_id)
+    finally:
+        conn.close()
+
+
+@app.post("/api/compliance/scan-text")
+def compliance_scan_text(
+    payload: ComplianceScanRequest,
+    x_user_role: str = Header(default="Sales Manager"),
+):
+    conn = get_connection()
+    try:
+        lead = None
+        if payload.lead_id is not None:
+            row = conn.execute("SELECT * FROM leads WHERE id = ?", (payload.lead_id,)).fetchone()
+            if row:
+                lead = _format_lead(row)
+        scan = scan_promotional_text(payload.text, lead)
+        fixed_result = None
+        if payload.auto_fix:
+            fixed_result = fix_ucpmp_violations(payload.text, scan)
+            re_scan = scan_promotional_text(fixed_result["fixed_text"], lead)
+            scan["fixed_text"] = fixed_result["fixed_text"]
+            scan["fixed_ai_provider"] = fixed_result["ai_provider"]
+            scan["re_scan"] = re_scan
+
+        audit_status = "BLOCKED" if scan["status"] == "Violation" else ("INFO" if scan["status"] == "Warning" else "ALLOWED")
+        log_audit(
+            conn,
+            x_user_role,
+            "UCPMP_COMPLIANCE_SCAN",
+            "lead" if payload.lead_id else "compliance",
+            payload.lead_id,
+            audit_status,
+            f"UCPMP scan result: {scan['status']} (score={scan['score']}, violations={scan['violations_count']}, warnings={scan['warnings_count']}).",
+        )
+        conn.commit()
+        return scan
+    finally:
+        conn.close()
+
+
+@app.post("/api/leads/{lead_id}/request-reconsent")
+def request_lead_reconsent(
+    lead_id: int,
+    x_user_role: str = Header(default="Sales Manager"),
+):
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Lead not found")
+        lead = _format_lead(row)
+        if lead["consent_status"] == "Opted-Out" and is_dpdp_suppressed(lead):
+            sup_until = lead.get("suppression_until", "")
+            log_audit(
+                conn,
+                x_user_role,
+                "DPDP_RECONSENT_BLOCKED",
+                "lead",
+                lead_id,
+                "BLOCKED",
+                f"Blocked re-consent outreach for {lead['organization_name']} under DPDP 90-day suppression (until {sup_until[:10]}).",
+            )
+            create_notification(
+                conn,
+                "DPDP Re-Consent Blocked",
+                f"Re-consent spam blocked for {lead['organization_name']} until {sup_until[:10]}.",
+                "compliance",
+                lead_id,
+            )
+            conn.commit()
+            return {
+                "blocked": True,
+                "lead_id": lead_id,
+                "suppression_until": sup_until,
+                "reason": f"DPDP Act 90-Day Suppression Active until {sup_until[:10]}: re-consent requests are strictly blocked.",
+            }
+        log_audit(
+            conn,
+            x_user_role,
+            "RECONSENT_REQUESTED",
+            "lead",
+            lead_id,
+            "ALLOWED",
+            f"Logged compliant consent verification request for {lead['organization_name']}.",
+        )
+        conn.commit()
+        return {
+            "blocked": False,
+            "lead_id": lead_id,
+            "message": f"Consent verification link queued for {lead['organization_name']}.",
+        }
+    finally:
+        conn.close()
+
+
+@app.post("/api/reps/rebalance")
+def rebalance_reps_endpoint(
+    payload: RebalanceRequest,
+    x_user_role: str = Header(default="Sales Manager"),
+):
+    conn = get_connection()
+    try:
+        return rebalance_overloaded_territories(
+            conn,
+            threshold_pct=payload.threshold_pct,
+            dry_run=payload.dry_run,
+            actor_role=x_user_role,
+        )
     finally:
         conn.close()
 

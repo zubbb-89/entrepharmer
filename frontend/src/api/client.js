@@ -53,6 +53,11 @@ export const chatWithCopilot = (data) => client.post('/api/copilot/chat', data)
 // ── Reps ───────────────────────────────────────────────────────────────────
 export const getReps = () => client.get('/api/reps')
 export const updateRep = (id, data) => client.patch(`/api/reps/${id}`, data)
+export const rebalanceReps = (data = { threshold_pct: 85, dry_run: false }) => client.post('/api/reps/rebalance', data)
+
+// ── Compliance (UCPMP + DPDP) ──────────────────────────────────────────────
+export const scanComplianceText = (data) => client.post('/api/compliance/scan-text', data)
+export const requestReconsent = (leadId) => client.post(`/api/leads/${leadId}/request-reconsent`)
 
 // ── ML ─────────────────────────────────────────────────────────────────────
 export const getMLMetrics = () => client.get('/api/ml/metrics')

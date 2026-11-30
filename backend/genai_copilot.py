@@ -191,11 +191,21 @@ def generate_email_draft(
     tone: str = "Professional & Consultative",
     actor_role: str = "Sales Manager",
 ) -> Dict[str, Any]:
+    from compliance import is_dpdp_suppressed, scan_promotional_text
+
     consent = lead.get("consent_status", "Pending")
-    if consent != "Opted-In":
+    suppressed = is_dpdp_suppressed(lead)
+    suppression_until = (lead.get("suppression_until") or "").strip()
+
+    if consent != "Opted-In" or suppressed:
+        dpdp_note = (
+            f" DPDP Act 90-day suppression active until {suppression_until[:10]}."
+            if suppressed and suppression_until
+            else ""
+        )
         reason = (
             f"HARD COMPLIANCE LOCK: Promotional email drafting is blocked because consent_status is "
-            f"'{consent}' (requires 'Opted-In')."
+            f"'{consent}' (requires 'Opted-In').{dpdp_note}"
         )
         log_audit(
             conn,
@@ -204,7 +214,7 @@ def generate_email_draft(
             "lead",
             lead["id"],
             "BLOCKED",
-            f"Blocked promotional email for {lead['organization_name']} (consent_status={consent}).",
+            f"Blocked promotional email for {lead['organization_name']} (consent_status={consent}{'; DPDP 90-day suppression' if suppressed else ''}).",
         )
         create_notification(
             conn,
@@ -218,6 +228,8 @@ def generate_email_draft(
             "lead_id": lead["id"],
             "blocked": True,
             "consent_status": consent,
+            "dpdp_suppressed": suppressed,
+            "suppression_until": suppression_until,
             "compliance_reason": reason,
             "subject": None,
             "body": None,
@@ -267,13 +279,18 @@ def generate_email_draft(
     )
     conn.commit()
 
+    ucpmp_scan = scan_promotional_text(f"{subject}\n\n{body}", lead)
+
     return {
         "lead_id": lead["id"],
         "blocked": False,
         "consent_status": consent,
+        "dpdp_suppressed": False,
+        "suppression_until": "",
         "compliance_reason": "Consent verified: Opted-In.",
         "subject": subject,
         "body": body,
+        "ucpmp_scan": ucpmp_scan,
         "ai_provider": provider,
     }
 

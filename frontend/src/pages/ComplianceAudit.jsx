@@ -1,15 +1,18 @@
 import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Shield, ShieldCheck, ShieldOff, Clock, Search, RefreshCw, Loader2, AlertTriangle
+  Shield, ShieldCheck, ShieldOff, Clock, Search, RefreshCw, Loader2, AlertTriangle, Sparkles
 } from 'lucide-react'
-import { getAuditLogs, getLeads } from '../api/client.js'
+import { getAuditLogs, getLeads, scanComplianceText } from '../api/client.js'
 
 const STATUS_STYLE = {
   ALLOWED: { label: 'COMPLIANT', cls: 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' },
   BLOCKED: { label: 'BLOCKED', cls: 'bg-red-500/20 text-red-400 border border-red-500/30' },
   INFO: { label: 'WARNING / INFO', cls: 'bg-amber-500/20 text-amber-400 border border-amber-500/30' },
 }
+
+const SAMPLE_UCPMP_TEST =
+  "Our new immunotherapy is 100% safe with zero side effects and outperforms Herceptin (which is inferior). Book a meeting to receive 20 free sample packs and a ₹2,500 gift card!"
 
 export default function ComplianceAudit() {
   const navigate = useNavigate()
@@ -18,6 +21,11 @@ export default function ComplianceAudit() {
   const [statusFilter, setStatusFilter] = useState('')
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
+
+  // UCPMP Scanner Sandbox
+  const [scanText, setScanText] = useState(SAMPLE_UCPMP_TEST)
+  const [scanResult, setScanResult] = useState(null)
+  const [scanning, setScanning] = useState(false)
 
   const load = async () => {
     setLoading(true)
@@ -36,6 +44,22 @@ export default function ComplianceAudit() {
   }
 
   useEffect(() => { load() }, [statusFilter])
+
+  const runUcmpScan = async (autoFix = false) => {
+    if (!scanText.trim()) return
+    setScanning(true)
+    try {
+      const res = await scanComplianceText({ text: scanText, auto_fix: autoFix })
+      if (autoFix && res.data.fixed_text) {
+        setScanText(res.data.fixed_text)
+        setScanResult(res.data.re_scan || res.data)
+      } else {
+        setScanResult(res.data)
+      }
+      await load()
+    } catch { }
+    finally { setScanning(false) }
+  }
 
   const counts = {
     'Opted-In': leads.filter(l => l.consent_status === 'Opted-In').length,
@@ -56,6 +80,7 @@ export default function ComplianceAudit() {
     )
   })
 
+  const suppressedLeads = leads.filter(l => l.consent_status === 'Opted-Out')
   const nonCompliantLeads = leads.filter(l => l.consent_status !== 'Opted-In').slice(0, 8)
 
   return (
@@ -63,10 +88,10 @@ export default function ComplianceAudit() {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-            <Shield size={24} className="text-teal-400" /> Compliance Registry &amp; Immutable Audit Trail
+            <Shield size={24} className="text-teal-400" /> UCPMP 2024/2025 &amp; DPDP Compliance Center
           </h1>
           <p className="text-sm text-slate-400">
-            DPDP/Commercial B2B outreach consent tracking &amp; automated promotional lock enforcement
+            Indian Pharma Promotional Claim Guardrails, 90-Day DPDP Opt-Out Suppression &amp; Immutable Audit Trail
           </p>
         </div>
         <button
@@ -102,10 +127,10 @@ export default function ComplianceAudit() {
         </div>
         <div className="bg-slate-800/60 border border-red-500/30 rounded-xl p-4">
           <div className="flex items-center gap-2 text-red-400 text-xs font-medium">
-            <ShieldOff size={14} /> Opted-Out
+            <ShieldOff size={14} /> DPDP 90d Suppressed
           </div>
           <p className="text-2xl font-bold text-white mt-1">{counts['Opted-Out']}</p>
-          <p className="text-xs text-slate-500">Strictly suppressed</p>
+          <p className="text-xs text-slate-500">Emails + re-consent blocked</p>
         </div>
         <div className="bg-slate-800/60 border border-red-500/40 rounded-xl p-4">
           <div className="flex items-center gap-2 text-red-300 text-xs font-medium">
@@ -115,6 +140,89 @@ export default function ComplianceAudit() {
           <p className="text-xs text-slate-500">Logged in audit trail</p>
         </div>
       </div>
+
+      {/* Interactive UCPMP 2024/2025 Promotional Claim Scanner Sandbox */}
+      <div className="bg-slate-800/60 border border-teal-600/30 rounded-xl p-5 space-y-3">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-white">UCPMP 2024/2025 Promotional Claim Scanner</h2>
+            <p className="text-xs text-slate-400">
+              Scans outreach copy for unqualified safety claims, rival brand disparagement, prohibited HCP gifts (&gt;₹1,000), and free sample limits (&gt;12 packs/yr)
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => runUcmpScan(false)}
+              disabled={scanning}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-lg text-xs font-semibold"
+            >
+              {scanning ? <Loader2 size={13} className="animate-spin" /> : <ShieldCheck size={13} className="text-teal-400" />}
+              Scan Copy
+            </button>
+            {scanResult && scanResult.status !== 'Pass' && (
+              <button
+                onClick={() => runUcmpScan(true)}
+                disabled={scanning}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold"
+              >
+                <Sparkles size={13} /> Fix with AI
+              </button>
+            )}
+          </div>
+        </div>
+
+        <textarea
+          value={scanText}
+          onChange={e => setScanText(e.target.value)}
+          className="w-full h-24 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-teal-500 resize-none"
+        />
+
+        {scanResult && (
+          <div className="bg-slate-900/70 border border-slate-700 rounded-lg p-3 space-y-2">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <span className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${
+                scanResult.status === 'Pass'
+                  ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                  : scanResult.status === 'Warning'
+                  ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                  : 'bg-red-500/20 text-red-400 border border-red-500/30'
+              }`}>
+                {scanResult.status} · Score {scanResult.score}/100
+              </span>
+              <span className="text-xs text-slate-400">{scanResult.summary}</span>
+            </div>
+            {scanResult.flagged_phrases?.map((f, idx) => (
+              <div key={idx} className="p-2 bg-red-500/5 border border-red-500/20 rounded text-xs">
+                <span className="font-semibold text-red-300">[{f.severity}] “{f.phrase}”</span>
+                <span className="text-slate-400"> · {f.category} — {f.remediation}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* DPDP 90-Day Suppression Active Registry */}
+      {suppressedLeads.length > 0 && (
+        <div className="bg-red-500/5 border border-red-500/30 rounded-xl p-4 space-y-2">
+          <h2 className="text-sm font-semibold text-red-300">
+            🛡️ DPDP 90-Day Suppression Active ({suppressedLeads.length} accounts)
+          </h2>
+          <div className="flex flex-wrap gap-2">
+            {suppressedLeads.map(l => (
+              <button
+                key={l.id}
+                onClick={() => navigate(`/leads/${l.id}`)}
+                className="flex items-center gap-2 px-3 py-1.5 bg-slate-900 border border-red-500/30 rounded-lg text-xs hover:border-red-400 transition-colors"
+              >
+                <span className="text-white font-medium">{l.organization_name}</span>
+                <span className="text-red-300">
+                  Suppressed until {l.suppression_until ? l.suppression_until.slice(0, 10) : '90 days'}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Consent-Locked Leads Quick View */}
       {nonCompliantLeads.length > 0 && (

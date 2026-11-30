@@ -69,6 +69,7 @@ Stores omnichannel B2B Life Sciences opportunities, ML propensity scores, 7-fact
 | `engagement_score` | `REAL` | `NOT NULL DEFAULT 0.6` | Normalized engagement (`0.0`–`1.0`) |
 | `decision_maker_level` | `INTEGER` | `NOT NULL DEFAULT 2` | `1` (Staff), `2` (HOD/Manager), `3` (C-Suite/Director) |
 | `consent_status` | `TEXT` | `NOT NULL DEFAULT 'Pending'` | `Opted-In`, `Pending`, `Opted-Out`, or `Transactional-Only` |
+| `suppression_until` | `TEXT` | `NOT NULL DEFAULT ''` | ISO-8601 UTC expiry (+90 days) when DPDP Opt-Out suppression is active |
 | `stage` | `TEXT` | `NOT NULL DEFAULT 'New'` | `New`, `Qualified`, `Assigned`, `Proposal`, `Negotiation`, `Closed Won`, `Closed Lost` |
 | `days_in_stage` | `INTEGER` | `NOT NULL DEFAULT 1` | Days elapsed in current stage (`>= 10` flags stalled risk) |
 | `inquiry_notes` | `TEXT` | `NOT NULL DEFAULT ''` | Unstructured commercial notes & merged inquiry history |

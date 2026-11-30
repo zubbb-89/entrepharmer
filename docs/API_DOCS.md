@@ -139,11 +139,22 @@ List all 10 sales representatives with parsed specialties, segment expertise, ca
 ### `PATCH /api/reps/{rep_id}`
 Update representative `availability_status` and/or `max_capacity`, logging `REP_UPDATED`.
 
+### `POST /api/reps/rebalance`
+Identify representatives above `threshold_pct` (default `85%`) capacity, preview (`dry_run: true`) or execute (`dry_run: false`) lead reassignments to available specialists in the same/adjacent territory, and log `WORKLOAD_REBALANCED`.
+- **Request Body:** `{ "threshold_pct": 85, "dry_run": false }`
+
 ---
 
-## 4. GenAI Sales Copilot & Hard Compliance Lock
+## 4. GenAI Sales Copilot, UCPMP Scanner & DPDP Compliance Guardrails
 
-All copilot endpoints implement the **3-tier zero-crash fallback** (`gemini` → `ollama` → `offline-nlp`) and never return HTTP 500 when external LLM keys or network access are unavailable.
+All copilot and compliance AI endpoints implement the **3-tier zero-crash fallback** (`gemini` → `ollama` → `offline-nlp`) and never return HTTP 500 when external LLM keys or network access are unavailable.
+
+### `POST /api/compliance/scan-text`
+Scan any promotional email or outreach text against Indian UCPMP 2024/2025 rules (unqualified safety claims, rival brand disparagement, gifts > ₹1,000, free sample limits > 12 packs/year), returning `status` (`Pass` / `Warning` / `Violation`), `score`, `flagged_phrases` with remediation hints, and optional `fixed_text` when `auto_fix: true`.
+- **Request Body:** `{ "text": "...", "lead_id": 47, "auto_fix": true }`
+
+### `POST /api/leads/{lead_id}/request-reconsent`
+Check or initiate a consent verification request. Strictly blocked (`blocked: true`, logged as `DPDP_RECONSENT_BLOCKED`) whenever the lead is under active 90-day DPDP Opt-Out suppression.
 
 ### `POST /api/leads/{lead_id}/copilot/summary`
 Generate a 3-bullet commercial qualification summary.

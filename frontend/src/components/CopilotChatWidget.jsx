@@ -45,7 +45,7 @@ export default function CopilotChatWidget() {
       {/* FAB */}
       <button
         onClick={() => setOpen(!open)}
-        className="fixed bottom-14 right-5 z-50 w-14 h-14 rounded-full bg-teal-600 shadow-lg flex items-center justify-center text-white hover:bg-teal-500 transition-all"
+        className="no-print fixed bottom-14 right-5 z-50 w-14 h-14 rounded-full bg-teal-600 shadow-lg flex items-center justify-center text-white hover:bg-teal-500 transition-all"
         title="Ask Pipeline Copilot"
       >
         {open ? <X size={22} /> : <MessageCircle size={22} />}

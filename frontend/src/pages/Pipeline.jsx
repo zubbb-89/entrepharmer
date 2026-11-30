@@ -44,6 +44,11 @@ function LeadCard({ lead, onClick }) {
         <span className="text-xs text-teal-400">₹{lead.estimated_value_lakhs}L</span>
         <span className="text-xs text-slate-500">Score: {Math.round(lead.conversion_score)}</span>
         {stalled && <span className="text-xs bg-red-500/20 text-red-400 px-1.5 py-0.5 rounded-full border border-red-500/30">🚨 Stalled {lead.days_in_stage}d</span>}
+        {lead.consent_status === 'Opted-Out' && (
+          <span className="text-[11px] bg-red-500/20 text-red-300 px-1.5 py-0.5 rounded-full border border-red-500/30">
+            🛡️ DPDP 90d Suppression
+          </span>
+        )}
       </div>
       {lead.assigned_rep_name && (
         <p className="text-xs text-slate-500 mt-1">👤 {lead.assigned_rep_name}</p>
@@ -162,7 +167,16 @@ export default function Pipeline() {
                       <td className="py-3 px-4 text-slate-300">{l.stage}</td>
                       <td className="py-3 px-4 font-semibold text-white">{Math.round(l.conversion_score)}</td>
                       <td className="py-3 px-4 text-teal-400">₹{l.estimated_value_lakhs}</td>
-                      <td className="py-3 px-4"><ConsentBadge status={l.consent_status} /></td>
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <ConsentBadge status={l.consent_status} />
+                          {l.consent_status === 'Opted-Out' && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-500/15 text-red-300 border border-red-500/30">
+                              DPDP 90d
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td className="py-3 px-4"><PriorityBadge tier={l.priority_tier} /></td>
                       <td className="py-3 px-4 text-xs text-slate-500">{l.assigned_rep_name || '—'}</td>
                       <td className="py-3 px-4"><ChevronRight size={14} className="text-slate-500" /></td>

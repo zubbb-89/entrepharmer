@@ -43,7 +43,7 @@ function Sidebar({ open, onClose }) {
         <div className="fixed inset-0 bg-black/60 z-20 lg:hidden" onClick={onClose} />
       )}
       <aside className={`
-        fixed top-0 left-0 h-full w-64 bg-slate-900 border-r border-slate-700/50 z-30
+        no-print fixed top-0 left-0 h-full w-64 bg-slate-900 border-r border-slate-700/50 z-30
         flex flex-col transition-transform duration-300
         ${open ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
       `}>
@@ -139,7 +139,7 @@ function TopBar({ onMenuClick }) {
 
   return (
     <>
-      <header className="fixed top-0 left-0 lg:left-64 right-0 h-14 bg-slate-900/95 backdrop-blur border-b border-slate-700/50 z-10 flex items-center px-4 gap-4">
+      <header className="no-print fixed top-0 left-0 lg:left-64 right-0 h-14 bg-slate-900/95 backdrop-blur border-b border-slate-700/50 z-10 flex items-center px-4 gap-4">
         <button onClick={onMenuClick} className="lg:hidden text-slate-400 hover:text-white">
           <Menu size={20} />
         </button>
@@ -187,7 +187,7 @@ function TopBar({ onMenuClick }) {
 
         {/* Notification Bell */}
         <button
-          onClick={() => { refreshNotifications(); setShowDrawer(true) }}
+          onClick={() => { setShowRoleMenu(false); refreshNotifications(); setShowDrawer(true) }}
           className="relative p-2 text-slate-400 hover:text-white transition-colors"
         >
           <Bell size={20} />
@@ -219,7 +219,7 @@ function Layout({ children }) {
         {children}
       </main>
       {/* Persistent compliance footer */}
-      <footer className="fixed bottom-0 left-0 lg:left-64 right-0 bg-slate-950/95 border-t border-slate-800 px-4 py-2 z-10">
+      <footer className="no-print fixed bottom-0 left-0 lg:left-64 right-0 bg-slate-950/95 border-t border-slate-800 px-4 py-2 z-10">
         <p className="text-center text-xs text-slate-500">
           EntrePharmer is a B2B commercial CRM prototype powered by synthetic data. It is not a medical tool and is not a substitute for clinical advice.
         </p>

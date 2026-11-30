@@ -1,0 +1,172 @@
+import json
+from typing import Any, Dict, List, Optional
+
+from database import DEFAULT_ASSIGNMENT_WEIGHTS, create_notification, log_audit, utc_now
+
+
+def get_assignment_weights(conn) -> Dict[str, float]:
+    row = conn.execute("SELECT assignment_weights FROM scoring_config WHERE id = 1").fetchone()
+    if row:
+        return json.loads(row["assignment_weights"])
+    return dict(DEFAULT_ASSIGNMENT_WEIGHTS)
+
+
+def recommend_reps_for_lead(conn, lead_id: int, top_n: int = 3) -> Optional[Dict[str, Any]]:
+    lead_row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+    if not lead_row:
+        return None
+    lead = dict(lead_row)
+    weights = get_assignment_weights(conn)
+    total_w = sum(weights.values()) or 1.0
+    norm_w = {k: v / total_w for k, v in weights.items()}
+
+    reps = [dict(r) for r in conn.execute("SELECT * FROM sales_reps").fetchall()]
+    scored_reps: List[Dict[str, Any]] = []
+
+    for rep in reps:
+        specialties = json.loads(rep["therapeutic_specialties"])
+        segments = json.loads(rep["segment_expertise"])
+        familiar = json.loads(rep["familiar_accounts"])
+
+        # 1. Territory / proximity
+        if rep["territory"].lower() == lead["territory"].lower():
+            territory_score = 100.0
+            territory_note = f"Exact city match ({rep['territory']})"
+        elif rep["region"].lower() == lead["region"].lower():
+            territory_score = 65.0
+            territory_note = f"Same region ({rep['region']})"
+        else:
+            territory_score = 25.0
+            territory_note = f"Cross-region ({rep['territory']})"
+
+        # 2. Therapeutic specialty
+        if lead["therapeutic_area"] in specialties:
+            ta_score = 100.0
+            ta_note = f"Primary specialty in {lead['therapeutic_area']}"
+        else:
+            ta_score = 35.0
+            ta_note = f"Adjacent therapeutic coverage ({', '.join(specialties[:2])})"
+
+        # 3. Segment expertise
+        if lead["segment"] in segments:
+            seg_score = 100.0
+            seg_note = f"Proven {lead['segment']} expertise"
+        else:
+            seg_score = 45.0
+            seg_note = f"Generalist across {', '.join(segments[:2])}"
+
+        # 4. Workload headroom & availability
+        max_cap = max(1, int(rep["max_capacity"]))
+        active = int(rep["active_leads"])
+        headroom_ratio = max(0.0, (max_cap - active) / max_cap)
+        avail = rep["availability_status"]
+        avail_mult = 1.0 if avail == "Available" else (0.70 if avail == "Busy" else 0.15)
+        workload_score = round(headroom_ratio * 100.0 * avail_mult, 1)
+        workload_note = f"{active}/{max_cap} active leads ({avail})"
+
+        # 5. Prior relationship
+        org_lower = lead["organization_name"].lower()
+        has_rel = any(acc.lower() in org_lower or org_lower in acc.lower() for acc in familiar)
+        rel_score = 100.0 if has_rel else 30.0
+        rel_note = "Existing account familiarity" if has_rel else "Net-new account"
+
+        # 6. Win rate
+        win_score = round(min(100.0, float(rep["win_rate"]) * 100.0), 1)
+        win_note = f"{rep['win_rate'] * 100:.0f}% historical win rate"
+
+        factors = {
+            "territory_proximity": {"raw_score": territory_score, "weight": round(norm_w.get("territory_proximity", 0), 4), "note": territory_note},
+            "therapeutic_specialty": {"raw_score": ta_score, "weight": round(norm_w.get("therapeutic_specialty", 0), 4), "note": ta_note},
+            "segment_expertise": {"raw_score": seg_score, "weight": round(norm_w.get("segment_expertise", 0), 4), "note": seg_note},
+            "workload_headroom": {"raw_score": workload_score, "weight": round(norm_w.get("workload_headroom", 0), 4), "note": workload_note},
+            "prior_relationship": {"raw_score": rel_score, "weight": round(norm_w.get("prior_relationship", 0), 4), "note": rel_note},
+            "win_rate": {"raw_score": win_score, "weight": round(norm_w.get("win_rate", 0), 4), "note": win_note},
+        }
+
+        total_match = round(
+            sum(f["raw_score"] * f["weight"] for f in factors.values()), 1
+        )
+        rationale = (
+            f"{rep['name']} ({total_match}% match): {territory_note}; {ta_note}; "
+            f"{workload_note}; {win_note}."
+        )
+
+        scored_reps.append(
+            {
+                "rep_id": rep["id"],
+                "name": rep["name"],
+                "email": rep["email"],
+                "territory": rep["territory"],
+                "region": rep["region"],
+                "active_leads": active,
+                "max_capacity": max_cap,
+                "availability_status": avail,
+                "win_rate": rep["win_rate"],
+                "match_score": total_match,
+                "factors": factors,
+                "rationale": rationale,
+            }
+        )
+
+    scored_reps.sort(key=lambda x: x["match_score"], reverse=True)
+    return {
+        "lead_id": lead_id,
+        "organization_name": lead["organization_name"],
+        "recommendations": scored_reps[:top_n],
+    }
+
+
+def assign_rep_to_lead(
+    conn,
+    lead_id: int,
+    rep_id: int,
+    rationale: Optional[str] = None,
+    actor_role: str = "Sales Manager",
+) -> Optional[Dict[str, Any]]:
+    lead_row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+    rep_row = conn.execute("SELECT * FROM sales_reps WHERE id = ?", (rep_id,)).fetchone()
+    if not lead_row or not rep_row:
+        return None
+
+    old_rep_id = lead_row["assigned_rep_id"]
+    if old_rep_id and old_rep_id != rep_id:
+        conn.execute(
+            "UPDATE sales_reps SET active_leads = MAX(0, active_leads - 1) WHERE id = ?",
+            (old_rep_id,),
+        )
+    if old_rep_id != rep_id:
+        conn.execute(
+            "UPDATE sales_reps SET active_leads = active_leads + 1 WHERE id = ?",
+            (rep_id,),
+        )
+
+    final_rationale = rationale or f"Assigned to {rep_row['name']} ({rep_row['territory']}) via Smart Rep Matcher."
+    new_stage = "Qualified" if lead_row["stage"] == "New" else lead_row["stage"]
+
+    conn.execute(
+        """
+        UPDATE leads
+        SET assigned_rep_id = ?, assignment_rationale = ?, stage = ?, updated_at = ?
+        WHERE id = ?
+        """,
+        (rep_id, final_rationale, new_stage, utc_now(), lead_id),
+    )
+
+    create_notification(
+        conn,
+        "Lead Assigned",
+        f"{lead_row['organization_name']} assigned to {rep_row['name']} ({rep_row['territory']}).",
+        "assignment",
+        lead_id,
+    )
+    log_audit(
+        conn,
+        actor_role,
+        "LEAD_ASSIGNED",
+        "lead",
+        lead_id,
+        "ALLOWED",
+        f"Assigned {lead_row['organization_name']} to {rep_row['name']} (rep_id={rep_id}).",
+    )
+    conn.commit()
+    return dict(conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone())

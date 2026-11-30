@@ -1,0 +1,776 @@
+import csv
+import io
+import json
+import os
+from contextlib import asynccontextmanager
+from typing import Any, Dict, List, Optional
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+
+from analytics import get_analytics_overview
+from assignment import assign_rep_to_lead, recommend_reps_for_lead
+from database import (
+    TERRITORY_REGION_MAP,
+    create_notification,
+    get_connection,
+    init_db,
+    log_audit,
+    seed_database,
+    utc_now,
+)
+from enrichment import detect_duplicate, extract_lead_from_input, merge_lead
+from genai_copilot import (
+    answer_pipeline_question,
+    generate_email_draft,
+    generate_lead_summary,
+    generate_meeting_brief,
+    generate_next_best_action,
+)
+from ml_engine import get_scoring_weights, ml_engine, rescore_all_leads
+from schemas import (
+    AssignRepRequest,
+    CopilotChatRequest,
+    EmailDraftRequest,
+    ExtractTextRequest,
+    LeadCreate,
+    LeadMergeRequest,
+    LeadUpdate,
+    RepUpdateRequest,
+    ScoringConfigUpdate,
+)
+
+load_dotenv()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    seed_database()
+    conn = get_connection()
+    try:
+        rescore_all_leads(conn)
+    finally:
+        conn.close()
+    yield
+
+
+app = FastAPI(
+    title="EntrePharmer — Life Sciences & Pharmaceutical AI Lead Platform",
+    description="AI-Powered Lead Qualification, Intelligent Assignment, and Opportunity Acceleration",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+cors_raw = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+origins = [o.strip() for o in cors_raw.split(",") if o.strip()]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins or ["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def _format_lead(row) -> Dict[str, Any]:
+    d = dict(row)
+    try:
+        d["score_breakdown"] = json.loads(d.get("score_breakdown") or "{}")
+    except Exception:
+        d["score_breakdown"] = {}
+    return d
+
+
+def _format_rep(row) -> Dict[str, Any]:
+    d = dict(row)
+    for col in ("therapeutic_specialties", "segment_expertise", "familiar_accounts"):
+        try:
+            d[col] = json.loads(d.get(col) or "[]")
+        except Exception:
+            d[col] = []
+    return d
+
+
+@app.get("/health")
+def health_check():
+    return {
+        "status": "ok",
+        "service": "EntrePharmer",
+        "subtitle": "Life Sciences & Pharmaceutical AI Lead Platform",
+        "ml_model_ready": ml_engine.pipeline is not None,
+    }
+
+
+@app.get("/api/leads")
+def list_leads(
+    stage: Optional[str] = None,
+    territory: Optional[str] = None,
+    priority_tier: Optional[str] = None,
+    consent_status: Optional[str] = None,
+    rep_id: Optional[int] = None,
+    stalled_only: bool = False,
+    search: Optional[str] = None,
+    x_user_role: str = Header(default="Sales Manager"),
+):
+    conn = get_connection()
+    try:
+        query = """
+            SELECT l.*, r.name AS assigned_rep_name
+            FROM leads l
+            LEFT JOIN sales_reps r ON l.assigned_rep_id = r.id
+            WHERE 1=1
+        """
+        params: List[Any] = []
+        if x_user_role == "Sales Representative" and rep_id is not None:
+            query += " AND l.assigned_rep_id = ?"
+            params.append(rep_id)
+        elif rep_id is not None:
+            query += " AND l.assigned_rep_id = ?"
+            params.append(rep_id)
+
+        if stage:
+            query += " AND l.stage = ?"
+            params.append(stage)
+        if territory:
+            query += " AND l.territory = ?"
+            params.append(territory)
+        if priority_tier:
+            query += " AND l.priority_tier = ?"
+            params.append(priority_tier)
+        if consent_status:
+            query += " AND l.consent_status = ?"
+            params.append(consent_status)
+        if stalled_only:
+            query += " AND l.days_in_stage >= 10 AND l.stage NOT IN ('Closed Won', 'Closed Lost')"
+        if search:
+            query += " AND (LOWER(l.organization_name) LIKE ? OR LOWER(l.contact_name) LIKE ? OR LOWER(l.therapeutic_area) LIKE ?)"
+            like = f"%{search.lower()}%"
+            params.extend([like, like, like])
+
+        query += " ORDER BY l.conversion_score DESC, l.id DESC"
+        rows = conn.execute(query, params).fetchall()
+        return [_format_lead(r) for r in rows]
+    finally:
+        conn.close()
+
+
+@app.post("/api/leads")
+def create_lead(
+    payload: LeadCreate,
+    x_user_role: str = Header(default="Sales Manager"),
+):
+    conn = get_connection()
+    try:
+        lead_dict = payload.model_dump()
+        if not payload.force_create:
+            dup = detect_duplicate(conn, lead_dict)
+            if dup["is_duplicate"]:
+                return {
+                    "created": False,
+                    "duplicate_detected": True,
+                    "similarity_score": dup["similarity_score"],
+                    "match_reason": dup["match_reason"],
+                    "matched_lead": _format_lead(dup["matched_lead"]),
+                }
+
+        region = payload.region or TERRITORY_REGION_MAP.get(payload.territory, "South")
+        lead_dict["region"] = region
+        weights = get_scoring_weights(conn)
+        score, prob, tier, breakdown = ml_engine.score_lead(lead_dict, weights)
+        now = utc_now()
+
+        cur = conn.execute(
+            """
+            INSERT INTO leads (
+                organization_name, contact_name, contact_role, email, phone,
+                territory, region, segment, therapeutic_area, source_channel,
+                estimated_value_lakhs, org_size_beds, urgency_score, engagement_score,
+                decision_maker_level, consent_status, stage, days_in_stage,
+                inquiry_notes, conversion_score, ml_probability, priority_tier,
+                score_breakdown, assigned_rep_id, assignment_rationale,
+                interaction_count, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', 1, ?, ?)
+            """,
+            (
+                payload.organization_name,
+                payload.contact_name,
+                payload.contact_role,
+                payload.email,
+                payload.phone,
+                payload.territory,
+                region,
+                payload.segment,
+                payload.therapeutic_area,
+                payload.source_channel,
+                payload.estimated_value_lakhs,
+                payload.org_size_beds,
+                payload.urgency_score,
+                payload.engagement_score,
+                payload.decision_maker_level,
+                payload.consent_status,
+                payload.stage,
+                payload.days_in_stage,
+                payload.inquiry_notes,
+                score,
+                prob,
+                tier,
+                json.dumps(breakdown),
+                now,
+                now,
+            ),
+        )
+        lead_id = cur.lastrowid
+        log_audit(
+            conn,
+            x_user_role,
+            "LEAD_CREATED",
+            "lead",
+            lead_id,
+            "ALLOWED",
+            f"Created lead {payload.organization_name} ({payload.territory}, {payload.therapeutic_area}, score={score}).",
+        )
+        create_notification(
+            conn,
+            "New Lead Captured",
+            f"{payload.organization_name} ({tier} — {score}/100) added to pipeline.",
+            "system",
+            lead_id,
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+        return {"created": True, "duplicate_detected": False, "lead": _format_lead(row)}
+    finally:
+        conn.close()
+
+
+@app.post("/api/leads/extract")
+async def extract_lead(
+    request: Request,
+    file: Optional[UploadFile] = File(default=None),
+    raw_text: str = Form(default=""),
+):
+    content_type = request.headers.get("content-type", "")
+    if "application/json" in content_type:
+        body = await request.json()
+        parsed = ExtractTextRequest(**body)
+        return extract_lead_from_input(raw_text=parsed.raw_text)
+
+    file_bytes = await file.read() if file is not None else None
+    return extract_lead_from_input(
+        raw_text=raw_text,
+        file_bytes=file_bytes,
+        filename=file.filename if file else None,
+        content_type=file.content_type if file else None,
+    )
+
+
+@app.post("/api/leads/import-csv")
+async def import_leads_csv(
+    file: UploadFile = File(...),
+    x_user_role: str = Header(default="Sales Manager"),
+):
+    raw = await file.read()
+    text = raw.decode("utf-8-sig", errors="ignore")
+    reader = csv.DictReader(io.StringIO(text))
+
+    conn = get_connection()
+    inserted: List[Dict[str, Any]] = []
+    duplicates: List[Dict[str, Any]] = []
+    errors: List[str] = []
+
+    try:
+        weights = get_scoring_weights(conn)
+        now = utc_now()
+        for idx, row in enumerate(reader, start=1):
+            org = (row.get("organization_name") or "").strip()
+            contact = (row.get("contact_name") or "").strip()
+            if not org or not contact:
+                errors.append(f"Row {idx}: missing organization_name or contact_name")
+                continue
+
+            lead_dict = {
+                "organization_name": org,
+                "contact_name": contact,
+                "contact_role": (row.get("contact_role") or "Procurement Head").strip(),
+                "email": (row.get("email") or "").strip(),
+                "phone": (row.get("phone") or "").strip(),
+                "territory": (row.get("territory") or "Bengaluru").strip(),
+                "region": TERRITORY_REGION_MAP.get((row.get("territory") or "Bengaluru").strip(), "South"),
+                "segment": (row.get("segment") or "Hospital").strip(),
+                "therapeutic_area": (row.get("therapeutic_area") or "Oncology").strip(),
+                "source_channel": (row.get("source_channel") or "CSV Import").strip(),
+                "estimated_value_lakhs": float(row.get("estimated_value_lakhs") or 35.0),
+                "org_size_beds": int(float(row.get("org_size_beds") or 200)),
+                "urgency_score": float(row.get("urgency_score") or 0.65),
+                "engagement_score": float(row.get("engagement_score") or 0.65),
+                "decision_maker_level": int(float(row.get("decision_maker_level") or 2)),
+                "consent_status": (row.get("consent_status") or "Pending").strip(),
+                "stage": "New",
+                "days_in_stage": 1,
+                "inquiry_notes": (row.get("inquiry_notes") or "").strip(),
+            }
+
+            dup = detect_duplicate(conn, lead_dict)
+            if dup["is_duplicate"]:
+                duplicates.append(
+                    {
+                        "row": idx,
+                        "incoming": lead_dict,
+                        "similarity_score": dup["similarity_score"],
+                        "match_reason": dup["match_reason"],
+                        "matched_lead": _format_lead(dup["matched_lead"]),
+                    }
+                )
+                continue
+
+            score, prob, tier, breakdown = ml_engine.score_lead(lead_dict, weights)
+            cur = conn.execute(
+                """
+                INSERT INTO leads (
+                    organization_name, contact_name, contact_role, email, phone,
+                    territory, region, segment, therapeutic_area, source_channel,
+                    estimated_value_lakhs, org_size_beds, urgency_score, engagement_score,
+                    decision_maker_level, consent_status, stage, days_in_stage,
+                    inquiry_notes, conversion_score, ml_probability, priority_tier,
+                    score_breakdown, assigned_rep_id, assignment_rationale,
+                    interaction_count, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', 1, ?, ?)
+                """,
+                (
+                    lead_dict["organization_name"],
+                    lead_dict["contact_name"],
+                    lead_dict["contact_role"],
+                    lead_dict["email"],
+                    lead_dict["phone"],
+                    lead_dict["territory"],
+                    lead_dict["region"],
+                    lead_dict["segment"],
+                    lead_dict["therapeutic_area"],
+                    lead_dict["source_channel"],
+                    lead_dict["estimated_value_lakhs"],
+                    lead_dict["org_size_beds"],
+                    lead_dict["urgency_score"],
+                    lead_dict["engagement_score"],
+                    lead_dict["decision_maker_level"],
+                    lead_dict["consent_status"],
+                    lead_dict["stage"],
+                    lead_dict["days_in_stage"],
+                    lead_dict["inquiry_notes"],
+                    score,
+                    prob,
+                    tier,
+                    json.dumps(breakdown),
+                    now,
+                    now,
+                ),
+            )
+            inserted_row = conn.execute("SELECT * FROM leads WHERE id = ?", (cur.lastrowid,)).fetchone()
+            inserted.append(_format_lead(inserted_row))
+
+        log_audit(
+            conn,
+            x_user_role,
+            "CSV_BULK_IMPORT",
+            "lead",
+            None,
+            "ALLOWED",
+            f"CSV import: {len(inserted)} inserted, {len(duplicates)} duplicates flagged, {len(errors)} errors.",
+        )
+        conn.commit()
+        return {
+            "inserted_count": len(inserted),
+            "duplicate_count": len(duplicates),
+            "error_count": len(errors),
+            "inserted": inserted,
+            "duplicates": duplicates,
+            "errors": errors,
+        }
+    finally:
+        conn.close()
+
+
+@app.get("/api/leads/{lead_id}")
+def get_lead(lead_id: int):
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            """
+            SELECT l.*, r.name AS assigned_rep_name
+            FROM leads l
+            LEFT JOIN sales_reps r ON l.assigned_rep_id = r.id
+            WHERE l.id = ?
+            """,
+            (lead_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Lead not found")
+        return _format_lead(row)
+    finally:
+        conn.close()
+
+
+@app.patch("/api/leads/{lead_id}")
+def update_lead(
+    lead_id: int,
+    payload: LeadUpdate,
+    x_user_role: str = Header(default="Sales Manager"),
+):
+    conn = get_connection()
+    try:
+        existing = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Lead not found")
+
+        merged = dict(existing)
+        updates = payload.model_dump(exclude_unset=True)
+        merged.update(updates)
+        if "territory" in updates and "region" not in updates:
+            merged["region"] = TERRITORY_REGION_MAP.get(merged["territory"], merged["region"])
+
+        weights = get_scoring_weights(conn)
+        score, prob, tier, breakdown = ml_engine.score_lead(merged, weights)
+
+        conn.execute(
+            """
+            UPDATE leads
+            SET organization_name = ?, contact_name = ?, contact_role = ?, email = ?, phone = ?,
+                territory = ?, region = ?, segment = ?, therapeutic_area = ?, source_channel = ?,
+                estimated_value_lakhs = ?, org_size_beds = ?, urgency_score = ?, engagement_score = ?,
+                decision_maker_level = ?, consent_status = ?, stage = ?, days_in_stage = ?,
+                inquiry_notes = ?, conversion_score = ?, ml_probability = ?, priority_tier = ?,
+                score_breakdown = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                merged["organization_name"],
+                merged["contact_name"],
+                merged["contact_role"],
+                merged["email"],
+                merged["phone"],
+                merged["territory"],
+                merged["region"],
+                merged["segment"],
+                merged["therapeutic_area"],
+                merged["source_channel"],
+                merged["estimated_value_lakhs"],
+                merged["org_size_beds"],
+                merged["urgency_score"],
+                merged["engagement_score"],
+                merged["decision_maker_level"],
+                merged["consent_status"],
+                merged["stage"],
+                merged["days_in_stage"],
+                merged["inquiry_notes"],
+                score,
+                prob,
+                tier,
+                json.dumps(breakdown),
+                utc_now(),
+                lead_id,
+            ),
+        )
+        log_audit(
+            conn,
+            x_user_role,
+            "LEAD_UPDATED",
+            "lead",
+            lead_id,
+            "ALLOWED",
+            f"Updated lead {merged['organization_name']}: fields={list(updates.keys())}",
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+        return _format_lead(row)
+    finally:
+        conn.close()
+
+
+@app.post("/api/leads/{lead_id}/merge")
+def merge_lead_endpoint(
+    lead_id: int,
+    payload: LeadMergeRequest,
+    x_user_role: str = Header(default="Sales Manager"),
+):
+    conn = get_connection()
+    try:
+        merged = merge_lead(conn, lead_id, payload.model_dump(exclude_unset=True), x_user_role)
+        if not merged:
+            raise HTTPException(status_code=404, detail="Target lead not found")
+        return {"merged": True, "lead": _format_lead(merged)}
+    finally:
+        conn.close()
+
+
+@app.get("/api/leads/{lead_id}/recommendations")
+def get_rep_recommendations(lead_id: int, top_n: int = Query(default=3, ge=1, le=10)):
+    conn = get_connection()
+    try:
+        res = recommend_reps_for_lead(conn, lead_id, top_n=top_n)
+        if not res:
+            raise HTTPException(status_code=404, detail="Lead not found")
+        return res
+    finally:
+        conn.close()
+
+
+@app.post("/api/leads/{lead_id}/assign")
+def assign_rep_endpoint(
+    lead_id: int,
+    payload: AssignRepRequest,
+    x_user_role: str = Header(default="Sales Manager"),
+):
+    conn = get_connection()
+    try:
+        updated = assign_rep_to_lead(conn, lead_id, payload.rep_id, payload.rationale, x_user_role)
+        if not updated:
+            raise HTTPException(status_code=404, detail="Lead or Sales Rep not found")
+        return {"assigned": True, "lead": _format_lead(updated)}
+    finally:
+        conn.close()
+
+
+@app.post("/api/leads/{lead_id}/copilot/summary")
+def copilot_summary(lead_id: int):
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Lead not found")
+        return generate_lead_summary(_format_lead(row))
+    finally:
+        conn.close()
+
+
+@app.post("/api/leads/{lead_id}/copilot/brief")
+def copilot_brief(lead_id: int):
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Lead not found")
+        return generate_meeting_brief(_format_lead(row))
+    finally:
+        conn.close()
+
+
+@app.post("/api/leads/{lead_id}/copilot/nba")
+def copilot_nba(lead_id: int):
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Lead not found")
+        return generate_next_best_action(_format_lead(row))
+    finally:
+        conn.close()
+
+
+@app.post("/api/leads/{lead_id}/copilot/email")
+def copilot_email(
+    lead_id: int,
+    payload: EmailDraftRequest,
+    x_user_role: str = Header(default="Sales Manager"),
+):
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Lead not found")
+        return generate_email_draft(
+            conn,
+            _format_lead(row),
+            purpose=payload.purpose,
+            tone=payload.tone,
+            actor_role=x_user_role,
+        )
+    finally:
+        conn.close()
+
+
+@app.post("/api/copilot/chat")
+def copilot_chat(payload: CopilotChatRequest):
+    conn = get_connection()
+    try:
+        return answer_pipeline_question(conn, payload.question, payload.role, payload.rep_id)
+    finally:
+        conn.close()
+
+
+@app.get("/api/reps")
+def list_reps():
+    conn = get_connection()
+    try:
+        rows = conn.execute("SELECT * FROM sales_reps ORDER BY id ASC").fetchall()
+        return [_format_rep(r) for r in rows]
+    finally:
+        conn.close()
+
+
+@app.patch("/api/reps/{rep_id}")
+def update_rep(
+    rep_id: int,
+    payload: RepUpdateRequest,
+    x_user_role: str = Header(default="Sales Manager"),
+):
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT * FROM sales_reps WHERE id = ?", (rep_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Sales Rep not found")
+        avail = payload.availability_status or row["availability_status"]
+        cap = payload.max_capacity if payload.max_capacity is not None else row["max_capacity"]
+        conn.execute(
+            "UPDATE sales_reps SET availability_status = ?, max_capacity = ? WHERE id = ?",
+            (avail, cap, rep_id),
+        )
+        log_audit(
+            conn,
+            x_user_role,
+            "REP_UPDATED",
+            "sales_rep",
+            rep_id,
+            "ALLOWED",
+            f"Updated {row['name']}: availability={avail}, max_capacity={cap}",
+        )
+        conn.commit()
+        updated = conn.execute("SELECT * FROM sales_reps WHERE id = ?", (rep_id,)).fetchone()
+        return _format_rep(updated)
+    finally:
+        conn.close()
+
+
+@app.get("/api/ml/metrics")
+def get_ml_metrics():
+    return ml_engine.metrics
+
+
+@app.post("/api/ml/retrain")
+def retrain_ml(x_user_role: str = Header(default="Sales Manager")):
+    metrics = ml_engine.train()
+    conn = get_connection()
+    try:
+        count = rescore_all_leads(conn)
+        log_audit(
+            conn,
+            x_user_role,
+            "ML_MODEL_RETRAINED",
+            "ml_engine",
+            None,
+            "ALLOWED",
+            f"Retrained ML model (accuracy={metrics['accuracy']}) and rescored {count} leads.",
+        )
+        conn.commit()
+        return {"retrained": True, "rescored_leads": count, "metrics": metrics}
+    finally:
+        conn.close()
+
+
+@app.get("/api/config/scoring")
+def get_scoring_config():
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT * FROM scoring_config WHERE id = 1").fetchone()
+        return {
+            "scoring_weights": json.loads(row["scoring_weights"]),
+            "assignment_weights": json.loads(row["assignment_weights"]),
+            "duplicate_threshold": row["duplicate_threshold"],
+            "updated_at": row["updated_at"],
+        }
+    finally:
+        conn.close()
+
+
+@app.put("/api/config/scoring")
+def update_scoring_config(
+    payload: ScoringConfigUpdate,
+    x_user_role: str = Header(default="Sales Manager"),
+):
+    conn = get_connection()
+    try:
+        conn.execute(
+            """
+            UPDATE scoring_config
+            SET scoring_weights = ?, assignment_weights = ?, duplicate_threshold = ?, updated_at = ?
+            WHERE id = 1
+            """,
+            (
+                json.dumps(payload.scoring_weights),
+                json.dumps(payload.assignment_weights),
+                payload.duplicate_threshold,
+                utc_now(),
+            ),
+        )
+        rescored = rescore_all_leads(conn)
+        log_audit(
+            conn,
+            x_user_role,
+            "SCORING_CONFIG_UPDATED",
+            "scoring_config",
+            1,
+            "ALLOWED",
+            f"Updated scoring/assignment weights and rescored {rescored} leads.",
+        )
+        conn.commit()
+        return {
+            "updated": True,
+            "rescored_leads": rescored,
+            "scoring_weights": payload.scoring_weights,
+            "assignment_weights": payload.assignment_weights,
+            "duplicate_threshold": payload.duplicate_threshold,
+        }
+    finally:
+        conn.close()
+
+
+@app.get("/api/analytics/overview")
+def analytics_overview(
+    rep_id: Optional[int] = None,
+    x_user_role: str = Header(default="Sales Manager"),
+):
+    conn = get_connection()
+    try:
+        return get_analytics_overview(conn, role=x_user_role, rep_id=rep_id)
+    finally:
+        conn.close()
+
+
+@app.get("/api/notifications")
+def list_notifications():
+    conn = get_connection()
+    try:
+        rows = conn.execute("SELECT * FROM notifications ORDER BY id DESC LIMIT 50").fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+@app.post("/api/notifications/{notif_id}/read")
+def mark_notification_read(notif_id: int):
+    conn = get_connection()
+    try:
+        conn.execute("UPDATE notifications SET is_read = 1 WHERE id = ?", (notif_id,))
+        conn.commit()
+        return {"ok": True, "id": notif_id}
+    finally:
+        conn.close()
+
+
+@app.get("/api/audit-logs")
+def list_audit_logs(status: Optional[str] = None, limit: int = Query(default=100, ge=1, le=500)):
+    conn = get_connection()
+    try:
+        if status:
+            rows = conn.execute(
+                "SELECT * FROM audit_logs WHERE status = ? ORDER BY id DESC LIMIT ?",
+                (status, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()

@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+scikit-learn
+pandas
+numpy
+rapidfuzz
+python-multipart
+pydantic
+pypdf
+Pillow
+google-genai
+python-dotenv
+httpx

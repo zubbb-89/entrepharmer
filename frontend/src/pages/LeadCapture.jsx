@@ -289,6 +289,34 @@ export default function LeadCapture() {
                   </div>
                 ))}
               </div>
+              {csvResult.duplicates?.length > 0 && (
+                <div className="space-y-2 pt-2">
+                  <p className="text-xs font-semibold text-amber-400">Flagged Duplicates ({csvResult.duplicates.length})</p>
+                  {csvResult.duplicates.map((d, idx) => (
+                    <div key={idx} className="flex items-center justify-between gap-3 p-3 bg-amber-500/10 border border-amber-500/30 rounded-lg text-xs">
+                      <div className="min-w-0">
+                        <p className="text-slate-200 font-medium truncate">
+                          Row {d.row}: {d.incoming.organization_name} ({d.incoming.contact_name})
+                        </p>
+                        <p className="text-amber-300/80">
+                          Matched #{d.matched_lead.id} {d.matched_lead.organization_name} · {d.similarity_score}% ({d.match_reason})
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => setDupModal({
+                          matchedLead: d.matched_lead,
+                          similarity_score: d.similarity_score,
+                          match_reason: d.match_reason,
+                          incomingPayload: d.incoming,
+                        })}
+                        className="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg font-medium flex-shrink-0"
+                      >
+                        Resolve
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
               {csvResult.errors.length > 0 && (
                 <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-xs text-red-400 space-y-0.5">
                   {csvResult.errors.map((e, i) => <p key={i}>{e}</p>)}

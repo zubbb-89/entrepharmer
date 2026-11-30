@@ -12,6 +12,7 @@ import ScoreExplanationChart from '../components/ScoreExplanationChart.jsx'
 import { useRBAC } from '../App.jsx'
 
 const CONSENTS = ['Opted-In', 'Pending', 'Opted-Out', 'Transactional-Only']
+const STAGES = ['New', 'Qualified', 'Assigned', 'Proposal', 'Negotiation', 'Closed Won', 'Closed Lost']
 
 function InfoRow({ icon: Icon, label, value }) {
   return (
@@ -168,7 +169,7 @@ export default function LeadDetail() {
     setAssigning(true)
     try {
       await assignRep(id, { rep_id: rep.rep_id, rationale: rep.rationale })
-      await load()
+      await Promise.all([load(), loadRecs()])
     } catch { }
     finally { setAssigning(false) }
   }
@@ -180,6 +181,13 @@ export default function LeadDetail() {
       setLead(r.data)
     } catch { }
     finally { setConsentUpdating(false) }
+  }
+
+  const handleStageChange = async (newStage) => {
+    try {
+      const r = await updateLead(id, { stage: newStage, days_in_stage: 1 })
+      setLead(r.data)
+    } catch { }
   }
 
   if (loading) return (
@@ -233,7 +241,16 @@ export default function LeadDetail() {
           </div>
           <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-4 space-y-3">
             <h2 className="text-sm font-semibold text-slate-300">Commercial Details</h2>
-            <InfoRow icon={Building2} label="Stage" value={`${lead.stage} (${lead.days_in_stage} days)`} />
+            <div className="flex items-center justify-between gap-2 text-sm">
+              <span className="text-slate-400 text-xs">Stage ({lead.days_in_stage} days):</span>
+              <select
+                value={lead.stage}
+                onChange={e => handleStageChange(e.target.value)}
+                className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-slate-200 focus:outline-none focus:border-teal-500"
+              >
+                {STAGES.map(s => <option key={s} value={s}>{s}</option>)}
+              </select>
+            </div>
             <InfoRow icon={Building2} label="Pipeline Value" value={`₹${lead.estimated_value_lakhs}L`} />
             <InfoRow icon={Building2} label="Source" value={lead.source_channel} />
             <InfoRow icon={Building2} label="ML Probability" value={`${(lead.ml_probability * 100).toFixed(1)}%`} />

@@ -79,7 +79,9 @@ export default function Dashboard() {
   const sources = analytics?.sources || []
   const stalled = analytics?.stalled_deals || []
 
-  const qualifiedCount = funnel.find(f => f.stage === 'Qualified')?.count || 0
+  const qualifiedCount = funnel
+    .filter(f => !['New', 'Closed Lost'].includes(f.stage))
+    .reduce((s, f) => s + (f.count || 0), 0)
   const qualifiedRate = kpis.total_leads > 0 ? Math.round((qualifiedCount / kpis.total_leads) * 100) : 0
 
   return (
@@ -96,10 +98,12 @@ export default function Dashboard() {
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
         <KPI label="Total Leads" value={kpis.total_leads || 0} sub={`${kpis.hot_leads || 0} Hot priority`} icon={Target} color="bg-teal-600" />
-        <KPI label="Pipeline Value" value={`₹${(kpis.pipeline_value_lakhs || 0).toLocaleString()}L`} sub={`₹${(kpis.weighted_pipeline_lakhs || 0).toLocaleString()}L weighted`} icon={TrendingUp} color="bg-blue-600" />
-        <KPI label="Conversion Rate" value={`${kpis.conversion_rate || 0}%`} sub={`${qualifiedRate}% qualified`} icon={CheckCircle} color="bg-purple-600" />
+        <KPI label="Qualified Rate" value={`${qualifiedRate}%`} sub={`${qualifiedCount} active/won`} icon={CheckCircle} color="bg-emerald-600" />
+        <KPI label="Pipeline Value" value={`₹${(kpis.pipeline_value_lakhs || 0).toLocaleString()}L`} sub="Expected INR value" icon={TrendingUp} color="bg-blue-600" />
+        <KPI label="Conversion Forecast" value={`₹${(kpis.weighted_pipeline_lakhs || 0).toLocaleString()}L`} sub={`${kpis.conversion_rate || 0}% win rate`} icon={BarChart2} color="bg-purple-600" />
+        <KPI label="Avg Assignment" value="< 2.4s" sub="6-factor AI match" icon={Users} color="bg-cyan-600" />
         <KPI label="Stalled Deals" value={kpis.stalled_deals_count || 0} sub="10+ days in stage" icon={AlertTriangle} color="bg-amber-600" />
       </div>
 

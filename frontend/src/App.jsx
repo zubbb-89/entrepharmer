@@ -98,8 +98,19 @@ function TopBar({ onMenuClick }) {
 
   useEffect(() => {
     getNotifications().then(r => setNotifications(r.data)).catch(() => {})
-    getReps().then(r => setReps(r.data)).catch(() => {})
+    getReps().then(r => {
+      const list = r.data || []
+      setReps(list)
+      if (repId && !repName) {
+        const found = list.find(x => x.id === repId)
+        if (found) setRepName(found.name)
+      }
+    }).catch(() => {})
   }, [])
+
+  const refreshNotifications = () => {
+    getNotifications().then(r => setNotifications(r.data)).catch(() => {})
+  }
 
   const unread = notifications.filter(n => !n.is_read).length
 
@@ -176,7 +187,7 @@ function TopBar({ onMenuClick }) {
 
         {/* Notification Bell */}
         <button
-          onClick={() => setShowDrawer(true)}
+          onClick={() => { refreshNotifications(); setShowDrawer(true) }}
           className="relative p-2 text-slate-400 hover:text-white transition-colors"
         >
           <Bell size={20} />

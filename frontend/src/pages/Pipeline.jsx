@@ -4,9 +4,9 @@ import { Search, Filter, LayoutList, Columns, AlertTriangle, Loader2, ChevronRig
 import { getLeads } from '../api/client.js'
 import { useRBAC } from '../App.jsx'
 
-const STAGES = ['New', 'Qualified', 'Proposal', 'Negotiation', 'Closed Won', 'Closed Lost']
+const STAGES = ['New', 'Qualified', 'Assigned', 'Proposal', 'Negotiation', 'Closed Won', 'Closed Lost']
 const STAGE_COLORS = {
-  New: 'border-slate-600', Qualified: 'border-blue-500', Proposal: 'border-purple-500',
+  New: 'border-slate-600', Qualified: 'border-blue-500', Assigned: 'border-teal-500', Proposal: 'border-purple-500',
   Negotiation: 'border-amber-500', 'Closed Won': 'border-green-500', 'Closed Lost': 'border-red-500/40',
 }
 const TIER_BADGE = {

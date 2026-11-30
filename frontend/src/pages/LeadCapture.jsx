@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Upload, FileText, Wand2, Loader2, CheckCircle, AlertTriangle, PlusCircle, Sparkles, Play
+  Upload, FileText, Wand2, Loader2, CheckCircle2, AlertTriangle, PlusCircle, Sparkles, Play
 } from 'lucide-react'
 import {
   createLead, extractLead, extractLeadFile, importLeadsCSV, mergeLead,
@@ -62,16 +62,16 @@ const BENGALURU_DEMO_FORM = {
 function FieldRow({ label, children, required }) {
   return (
     <div>
-      <label className="block text-xs font-medium text-slate-400 mb-1">
-        {label}{required && <span className="text-red-400 ml-0.5">*</span>}
+      <label className="block text-xs font-medium text-ink-secondary mb-1.5">
+        {label}{required && <span className="text-clay ml-0.5">*</span>}
       </label>
       {children}
     </div>
   )
 }
 
-const inp = "w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-teal-500"
-const sel = "w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-teal-500"
+const inp = 'w-full bg-canvas border border-strong rounded-xs px-3 py-2 text-sm text-ink-primary placeholder-ink-muted focus:outline-none focus:border-pine transition-colors'
+const sel = 'w-full bg-canvas border border-strong rounded-xs px-3 py-2 text-sm text-ink-primary focus:outline-none focus:border-pine transition-colors'
 
 const INITIAL_STEPS = () => ([
   { status: 'pending', telemetry: '', ms: null },
@@ -88,23 +88,19 @@ export default function LeadCapture() {
   const [submitting, setSubmitting] = useState(false)
   const [result, setResult] = useState(null)
 
-  // Live 5-step Agent Pipeline Stepper
   const [agentSteps, setAgentSteps] = useState([])
   const [tracedLead, setTracedLead] = useState(null)
 
-  // CSV
   const [csvFile, setCsvFile] = useState(null)
   const [csvResult, setCsvResult] = useState(null)
   const [csvLoading, setCsvLoading] = useState(false)
 
-  // AI Extractor
   const [extractText, setExtractText] = useState('')
   const [extractFile, setExtractFile] = useState(null)
   const [extractLoading, setExtractLoading] = useState(false)
   const [extracted, setExtracted] = useState(null)
   const [extractProvider, setExtractProvider] = useState('')
 
-  // Duplicate modal
   const [dupModal, setDupModal] = useState(null)
 
   const setField = (k, v) => setForm(f => ({ ...f, [k]: v }))
@@ -114,7 +110,6 @@ export default function LeadCapture() {
   }
 
   const runPostCaptureStages = async (lead, step1Ms, step2Ms, dedupTelemetry) => {
-    // Step 2 & 3 complete from lead response
     updateStep(1, { status: 'done', ms: step2Ms, telemetry: dedupTelemetry })
     updateStep(2, { status: 'running', telemetry: 'Computing 7-factor XAI score & ML propensity…' })
     const t3 = performance.now()
@@ -126,7 +121,6 @@ export default function LeadCapture() {
       telemetry: `Score: ${Math.round(lead.conversion_score)}/100 (${lead.priority_tier}) · ML Propensity: ${mlPct}% · ${factorCount} XAI factors`,
     })
 
-    // Step 4: 6-Factor Smart Rep Match
     updateStep(3, { status: 'running', telemetry: 'Ranking sales reps across 6 weighted factors…' })
     const t4 = performance.now()
     let repTelemetry = 'Recommendations computed.'
@@ -143,7 +137,6 @@ export default function LeadCapture() {
       telemetry: repTelemetry,
     })
 
-    // Step 5: UCPMP / DPDP Compliance & Next Best Action
     updateStep(4, { status: 'running', telemetry: 'Running UCPMP 2024/2025 & DPDP compliance checks + NBA…' })
     const t5 = performance.now()
     let compText = `Consent: ${lead.consent_status}`
@@ -154,7 +147,7 @@ export default function LeadCapture() {
         getCopilotNBA(lead.id),
       ])
       compText = `UCPMP: ${scanRes.data.status} (${scanRes.data.score}/100) · DPDP: ${lead.consent_status === 'Opted-Out' ? '90d Suppressed' : lead.consent_status}`
-      nbaText = nbaRes.data?.recommended_channel ? ` · NBA: ${nbaRes.data.recommended_channel} (via ${nbaRes.data.ai_provider})` : ''
+      nbaText = nbaRes.data?.recommended_channel ? ` · NBA: ${nbaRes.data.recommended_channel} (${nbaRes.data.ai_provider})` : ''
     } catch { }
     updateStep(4, {
       status: 'done',
@@ -172,11 +165,8 @@ export default function LeadCapture() {
     setSubmitting(true)
     setResult(null)
     setTracedLead(null)
+    setAgentSteps(INITIAL_STEPS())
 
-    const steps = INITIAL_STEPS()
-    setAgentSteps(steps)
-
-    // Stage 1: Omnichannel Capture
     const t1 = performance.now()
     updateStep(0, { status: 'running', telemetry: 'Validating B2B payload & normalizing territory…' })
     const step1Ms = Math.max(2, Math.round(performance.now() - t1))
@@ -186,7 +176,6 @@ export default function LeadCapture() {
       telemetry: `${payload.organization_name} · ${payload.territory} · ${payload.therapeutic_area} · ₹${payload.estimated_value_lakhs}L (${payload.source_channel})`,
     })
 
-    // Stage 2: Enrichment & RapidFuzz Dedup + Create
     updateStep(1, { status: 'running', telemetry: 'Scanning RapidFuzz similarity against pipeline…' })
     const t2 = performance.now()
     try {
@@ -197,7 +186,7 @@ export default function LeadCapture() {
         updateStep(1, {
           status: 'warning',
           ms: step2Ms,
-          telemetry: `Duplicate Flagged: ${data.similarity_score}% match with #${data.matched_lead.id} ${data.matched_lead.organization_name} (${data.match_reason})`,
+          telemetry: `Duplicate Flagged: ${data.similarity_score}% match with #${data.matched_lead.id} ${data.matched_lead.organization_name}`,
         })
         setDupModal({
           matchedLead: data.matched_lead,
@@ -308,63 +297,72 @@ export default function LeadCapture() {
   }
 
   const TABS = [
-    { id: 'form', label: '📋 Lead Form', icon: PlusCircle },
-    { id: 'csv', label: '📤 CSV Import', icon: Upload },
-    { id: 'extract', label: '🤖 AI Extractor', icon: Wand2 },
+    { id: 'form', label: 'Structured Form', icon: PlusCircle },
+    { id: 'csv', label: 'CSV Bulk Import', icon: Upload },
+    { id: 'extract', label: 'AI Document & Card Parser', icon: Wand2 },
   ]
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
-      <div className="flex items-start justify-between flex-wrap gap-3">
+    <div className="max-w-4xl mx-auto space-y-8">
+      {/* Header */}
+      <header className="fade-up flex items-end justify-between flex-wrap gap-4 pb-5 border-b border-hairline">
         <div>
-          <h1 className="text-2xl font-bold text-white">Lead Capture</h1>
-          <p className="text-sm text-slate-400">Omnichannel B2B lead intake with AI enrichment, deduplication &amp; live agent trace</p>
+          <p className="text-xs uppercase tracking-wider text-ink-muted mb-1">Omnichannel Intake</p>
+          <h1 className="font-display text-3xl text-ink-primary">Lead Capture</h1>
+          <p className="text-sm text-ink-secondary mt-1">
+            Add inquiries via form, CSV upload, or document parsing with instant duplicate resolution.
+          </p>
         </div>
 
-        {/* One-Click Live Demo Accelerator */}
         <div className="flex flex-wrap gap-2">
           <button
             onClick={loadBengaluruDemo}
-            className="flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-teal-500/40 rounded-xl text-xs font-semibold text-teal-300 transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-surface hover:bg-subtle border border-hairline hover:border-strong rounded-sm text-xs font-medium text-ink-primary transition-colors"
           >
-            <Sparkles size={14} /> Load Bengaluru Oncology Demo
+            <Sparkles size={13} className="text-pine" /> Load Bengaluru Oncology Demo
           </button>
           <button
             onClick={runBengaluruDemoPipeline}
             disabled={submitting}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-teal-600 hover:bg-teal-500 rounded-xl text-xs font-semibold text-white transition-colors disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-pine hover:bg-pine-hover rounded-sm text-xs font-medium text-pine-fg transition-colors disabled:opacity-50"
           >
-            <Play size={13} /> Run 5-Step Demo Pipeline
+            <Play size={12} /> Run 5-Step Demo Pipeline
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* Live 5-Stage Agent Trace Stepper */}
       <AgentPipelineStepper
         stepsState={agentSteps}
         activeLead={tracedLead}
         onOpenLead={(id) => navigate(`/leads/${id}`)}
       />
 
-      {/* Tabs */}
-      <div className="flex gap-1 bg-slate-800 rounded-xl p-1">
-        {TABS.map(t => (
-          <button
-            key={t.id}
-            onClick={() => setTab(t.id)}
-            className={`flex-1 py-2 px-3 rounded-lg text-sm font-medium transition-all ${
-              tab === t.id ? 'bg-teal-600 text-white' : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
+      {/* Underline Tab Switcher */}
+      <div className="flex gap-6 border-b border-hairline">
+        {TABS.map(t => {
+          const Icon = t.icon
+          const active = tab === t.id
+          return (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id)}
+              className={`pb-3 inline-flex items-center gap-2 text-sm border-b-2 transition-colors -mb-px ${
+                active
+                  ? 'border-pine text-ink-primary font-medium'
+                  : 'border-transparent text-ink-muted hover:text-ink-primary'
+              }`}
+            >
+              <Icon size={15} />
+              <span>{t.label}</span>
+            </button>
+          )
+        })}
       </div>
 
-      {/* ── Tab: Lead Form ── */}
+      {/* Tab: Lead Form */}
       {tab === 'form' && (
-        <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-5 space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="fade-up bg-surface border border-hairline rounded-md p-6 md:p-8 space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-4">
             <FieldRow label="Organization Name" required>
               <input className={inp} value={form.organization_name} onChange={e => setField('organization_name', e.target.value)} placeholder="e.g. Apex Oncology Institute" />
             </FieldRow>
@@ -401,10 +399,10 @@ export default function LeadCapture() {
               </select>
             </FieldRow>
             <FieldRow label="Est. Deal Value (₹ Lakhs)">
-              <input className={inp} type="number" value={form.estimated_value_lakhs} onChange={e => setField('estimated_value_lakhs', parseFloat(e.target.value))} />
+              <input className={`${inp} tabular-nums-data`} type="number" value={form.estimated_value_lakhs} onChange={e => setField('estimated_value_lakhs', parseFloat(e.target.value))} />
             </FieldRow>
             <FieldRow label="Org Size (Beds)">
-              <input className={inp} type="number" value={form.org_size_beds} onChange={e => setField('org_size_beds', parseInt(e.target.value, 10))} />
+              <input className={`${inp} tabular-nums-data`} type="number" value={form.org_size_beds} onChange={e => setField('org_size_beds', parseInt(e.target.value, 10))} />
             </FieldRow>
             <FieldRow label="Consent Status">
               <select className={sel} value={form.consent_status} onChange={e => setField('consent_status', e.target.value)}>
@@ -417,85 +415,88 @@ export default function LeadCapture() {
               </select>
             </FieldRow>
             <FieldRow label="Urgency Score (0–1)">
-              <input className={inp} type="number" step="0.1" min="0" max="1" value={form.urgency_score} onChange={e => setField('urgency_score', parseFloat(e.target.value))} />
+              <input className={`${inp} tabular-nums-data`} type="number" step="0.1" min="0" max="1" value={form.urgency_score} onChange={e => setField('urgency_score', parseFloat(e.target.value))} />
             </FieldRow>
           </div>
           <FieldRow label="Inquiry Notes">
-            <textarea className={`${inp} resize-none h-20`} value={form.inquiry_notes} onChange={e => setField('inquiry_notes', e.target.value)} placeholder="Key pain points, requirements, next steps..." />
+            <textarea className={`${inp} resize-none h-24`} value={form.inquiry_notes} onChange={e => setField('inquiry_notes', e.target.value)} placeholder="Key pain points, requirements, next steps..." />
           </FieldRow>
 
           {result?.error && (
-            <div className="flex items-center gap-2 p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 text-sm">
+            <div className="flex items-center gap-2 p-3.5 bg-clay-soft border border-clay/40 rounded-sm text-status-brick text-sm">
               <AlertTriangle size={16} /> {result.error}
             </div>
           )}
           {result?.success && (
-            <div className="flex items-center justify-between gap-2 p-3 bg-teal-500/10 border border-teal-500/30 rounded-lg text-teal-400 text-sm">
+            <div className="flex items-center justify-between gap-2 p-3.5 bg-pine-soft border border-pine/30 rounded-sm text-pine text-sm">
               <span className="flex items-center gap-2">
-                <CheckCircle size={16} /> Lead {result.merged ? 'merged successfully' : 'created successfully'} — Score: {Math.round(result.lead.conversion_score)}/100 ({result.lead.priority_tier})
+                <CheckCircle2 size={16} /> Lead {result.merged ? 'merged successfully' : 'created successfully'} — Score: {Math.round(result.lead.conversion_score)}/100 ({result.lead.priority_tier})
               </span>
-              <button
-                onClick={() => navigate(`/leads/${result.lead.id}`)}
-                className="text-xs font-semibold underline hover:text-teal-300"
-              >
+              <button onClick={() => navigate(`/leads/${result.lead.id}`)} className="text-xs font-medium underline">
                 View Lead 360 →
               </button>
             </div>
           )}
 
-          <button
-            onClick={() => handleSubmit()}
-            disabled={submitting}
-            className="w-full flex items-center justify-center gap-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl py-3 font-semibold transition-colors disabled:opacity-50"
-          >
-            {submitting ? <Loader2 size={18} className="animate-spin" /> : <PlusCircle size={18} />}
-            {submitting ? 'Executing 5-Step AI Pipeline…' : 'Create Lead & Run AI Scoring'}
-          </button>
+          <div className="pt-2 flex justify-end">
+            <button
+              onClick={() => handleSubmit()}
+              disabled={submitting}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-pine hover:bg-pine-hover text-pine-fg rounded-sm px-6 py-2.5 text-sm font-medium transition-colors disabled:opacity-50"
+            >
+              {submitting ? <Loader2 size={16} className="animate-spin" /> : <PlusCircle size={16} />}
+              {submitting ? 'Executing 5-Step AI Pipeline…' : 'Create Lead & Run AI Scoring'}
+            </button>
+          </div>
         </div>
       )}
 
-      {/* ── Tab: CSV Import ── */}
+      {/* Tab: CSV Import */}
       {tab === 'csv' && (
-        <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-5 space-y-4">
-          <p className="text-sm text-slate-400">Upload a CSV with columns: <code className="text-teal-400 text-xs">organization_name, contact_name, territory, segment, therapeutic_area, estimated_value_lakhs, consent_status, …</code></p>
-          <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-600 hover:border-teal-500 rounded-xl p-8 cursor-pointer transition-colors">
-            <Upload size={28} className="text-slate-400 mb-2" />
-            <span className="text-sm text-slate-400">{csvFile ? csvFile.name : 'Click to select CSV file'}</span>
+        <div className="fade-up bg-surface border border-hairline rounded-md p-6 md:p-8 space-y-5">
+          <p className="text-sm text-ink-secondary">
+            Upload a CSV with headers <code className="text-pine text-xs bg-subtle px-1.5 py-0.5 rounded-xs">organization_name, contact_name, territory, segment, therapeutic_area, estimated_value_lakhs, consent_status</code>.
+          </p>
+          <label className="flex flex-col items-center justify-center border border-dashed border-strong hover:border-pine bg-canvas rounded-md p-10 cursor-pointer transition-colors">
+            <Upload size={24} className="text-ink-muted mb-2" />
+            <span className="text-sm text-ink-secondary">{csvFile ? csvFile.name : 'Choose a CSV file from your computer'}</span>
             <input type="file" accept=".csv" className="hidden" onChange={e => setCsvFile(e.target.files[0])} />
           </label>
           <button
             onClick={handleCSVUpload}
             disabled={!csvFile || csvLoading}
-            className="w-full flex items-center justify-center gap-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl py-3 font-semibold disabled:opacity-50 transition-colors"
+            className="inline-flex items-center justify-center gap-2 bg-pine hover:bg-pine-hover text-pine-fg rounded-sm px-6 py-2.5 text-sm font-medium disabled:opacity-50 transition-colors"
           >
-            {csvLoading ? <Loader2 size={18} className="animate-spin" /> : <Upload size={18} />}
+            {csvLoading ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />}
             {csvLoading ? 'Importing…' : 'Import & Score All Rows'}
           </button>
 
           {csvResult && !csvResult.error && (
-            <div className="space-y-2">
-              <div className="grid grid-cols-3 gap-3">
+            <div className="space-y-4 pt-3 border-t border-hairline">
+              <div className="grid grid-cols-3 divide-x divide-hairline border border-hairline rounded-sm bg-canvas">
                 {[
-                  ['Inserted', csvResult.inserted_count, 'text-teal-400'],
-                  ['Duplicates', csvResult.duplicate_count, 'text-amber-400'],
-                  ['Errors', csvResult.error_count, 'text-red-400'],
+                  ['Inserted', csvResult.inserted_count, 'text-pine'],
+                  ['Duplicates Flagged', csvResult.duplicate_count, 'text-clay'],
+                  ['Errors', csvResult.error_count, 'text-status-brick'],
                 ].map(([l, v, c]) => (
-                  <div key={l} className="bg-slate-700/50 rounded-lg p-3 text-center">
-                    <p className={`text-xl font-bold ${c}`}>{v}</p>
-                    <p className="text-xs text-slate-400">{l}</p>
+                  <div key={l} className="p-4 text-center">
+                    <p className={`font-display text-2xl tabular-nums-data ${c}`}>{v}</p>
+                    <p className="text-xs text-ink-muted mt-0.5">{l}</p>
                   </div>
                 ))}
               </div>
               {csvResult.duplicates?.length > 0 && (
-                <div className="space-y-2 pt-2">
-                  <p className="text-xs font-semibold text-amber-400">Flagged Duplicates ({csvResult.duplicates.length})</p>
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-clay uppercase tracking-wider">
+                    Flagged Duplicates ({csvResult.duplicates.length})
+                  </p>
                   {csvResult.duplicates.map((d, idx) => (
-                    <div key={idx} className="flex items-center justify-between gap-3 p-3 bg-amber-500/10 border border-amber-500/30 rounded-lg text-xs">
+                    <div key={idx} className="flex items-center justify-between gap-3 p-3.5 bg-clay-soft/60 border border-clay/30 rounded-sm text-xs">
                       <div className="min-w-0">
-                        <p className="text-slate-200 font-medium truncate">
+                        <p className="text-ink-primary font-medium truncate">
                           Row {d.row}: {d.incoming.organization_name} ({d.incoming.contact_name})
                         </p>
-                        <p className="text-amber-300/80">
+                        <p className="text-ink-secondary mt-0.5 tabular-nums-data">
                           Matched #{d.matched_lead.id} {d.matched_lead.organization_name} · {d.similarity_score}% ({d.match_reason})
                         </p>
                       </div>
@@ -506,7 +507,7 @@ export default function LeadCapture() {
                           match_reason: d.match_reason,
                           incomingPayload: d.incoming,
                         })}
-                        className="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg font-medium flex-shrink-0"
+                        className="px-3 py-1.5 bg-clay text-white rounded-sm font-medium flex-shrink-0"
                       >
                         Resolve
                       </button>
@@ -515,26 +516,28 @@ export default function LeadCapture() {
                 </div>
               )}
               {csvResult.errors.length > 0 && (
-                <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-xs text-red-400 space-y-0.5">
+                <div className="p-3 bg-clay-soft border border-clay/30 rounded-sm text-xs text-status-brick space-y-0.5">
                   {csvResult.errors.map((e, i) => <p key={i}>{e}</p>)}
                 </div>
               )}
             </div>
           )}
           {csvResult?.error && (
-            <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 text-sm">{csvResult.error}</div>
+            <div className="p-3 bg-clay-soft border border-clay/30 rounded-sm text-status-brick text-sm">{csvResult.error}</div>
           )}
         </div>
       )}
 
-      {/* ── Tab: AI Extractor ── */}
+      {/* Tab: AI Extractor */}
       {tab === 'extract' && (
-        <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-5 space-y-4">
+        <div className="fade-up bg-surface border border-hairline rounded-md p-6 md:p-8 space-y-5">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <p className="text-sm text-slate-400">Paste inquiry text or upload a business card image / PDF. The AI extracts structured lead fields automatically.</p>
+            <p className="text-sm text-ink-secondary">
+              Paste raw email text or attach a business card / PDF to pre-fill structured lead fields.
+            </p>
             <button
               onClick={() => setExtractText(BENGALURU_DEMO_TEXT)}
-              className="text-xs px-2.5 py-1 bg-slate-700 hover:bg-slate-600 text-teal-300 rounded-lg"
+              className="text-xs px-2.5 py-1 border border-hairline bg-canvas hover:border-strong text-pine rounded-xs font-medium transition-colors"
             >
               Paste Bengaluru Inquiry Sample
             </button>
@@ -544,48 +547,48 @@ export default function LeadCapture() {
             className={`${inp} resize-none h-36`}
             value={extractText}
             onChange={e => setExtractText(e.target.value)}
-            placeholder="Paste email inquiry, conference note, or any free-form text about the lead…"
+            placeholder="Paste email inquiry, conference note, or unstructured text…"
           />
 
-          <label className="flex items-center gap-3 border border-dashed border-slate-600 hover:border-teal-500 rounded-xl p-4 cursor-pointer transition-colors">
-            <FileText size={20} className="text-slate-400" />
-            <span className="text-sm text-slate-400">{extractFile ? extractFile.name : 'Or attach business card (.jpg, .png, .pdf, .txt)'}</span>
+          <label className="flex items-center gap-3 border border-dashed border-strong hover:border-pine bg-canvas rounded-md p-4 cursor-pointer transition-colors">
+            <FileText size={18} className="text-ink-muted" />
+            <span className="text-sm text-ink-secondary">{extractFile ? extractFile.name : 'Or attach business card (.jpg, .png, .pdf, .txt)'}</span>
             <input type="file" accept="image/*,.pdf,.txt" className="hidden" onChange={e => setExtractFile(e.target.files[0])} />
           </label>
 
           <button
             onClick={handleExtract}
             disabled={(!extractText && !extractFile) || extractLoading}
-            className="w-full flex items-center justify-center gap-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl py-3 font-semibold disabled:opacity-50 transition-colors"
+            className="inline-flex items-center justify-center gap-2 bg-pine hover:bg-pine-hover text-pine-fg rounded-sm px-6 py-2.5 text-sm font-medium disabled:opacity-50 transition-colors"
           >
-            {extractLoading ? <Loader2 size={18} className="animate-spin" /> : <Wand2 size={18} />}
+            {extractLoading ? <Loader2 size={16} className="animate-spin" /> : <Wand2 size={16} />}
             {extractLoading ? 'Extracting…' : 'Extract Lead Fields with AI'}
           </button>
 
           {extracted && !extracted.error && (
-            <div className="bg-slate-700/50 border border-teal-600/30 rounded-xl p-4 space-y-2">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-semibold text-teal-400 uppercase tracking-wider">Extracted Fields</p>
-                {extractProvider && <span className="text-xs text-slate-400">via {extractProvider}</span>}
+            <div className="bg-canvas border border-hairline rounded-md p-5 space-y-3">
+              <div className="flex items-center justify-between border-b border-hairline pb-2">
+                <p className="text-xs font-medium text-pine uppercase tracking-wider">Extracted Fields</p>
+                {extractProvider && <span className="text-xs text-ink-muted">via {extractProvider}</span>}
               </div>
-              <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
                 {Object.entries(extracted).filter(([, v]) => v && v !== '').map(([k, v]) => (
-                  <div key={k} className="flex gap-1">
-                    <span className="text-slate-400 capitalize">{k.replace(/_/g, ' ')}:</span>
-                    <span className="text-slate-200 font-medium truncate">{String(v)}</span>
+                  <div key={k} className="flex gap-1.5">
+                    <span className="text-ink-muted capitalize">{k.replace(/_/g, ' ')}:</span>
+                    <span className="text-ink-primary font-medium truncate">{String(v)}</span>
                   </div>
                 ))}
               </div>
               <button
                 onClick={useExtracted}
-                className="w-full mt-2 bg-teal-600 hover:bg-teal-500 text-white rounded-lg py-2 text-sm font-semibold transition-colors"
+                className="w-full mt-2 bg-pine hover:bg-pine-hover text-pine-fg rounded-sm py-2.5 text-sm font-medium transition-colors"
               >
                 Use These Fields in Lead Form →
               </button>
             </div>
           )}
           {extracted?.error && (
-            <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 text-sm">{extracted.error}</div>
+            <div className="p-3 bg-clay-soft border border-clay/30 rounded-sm text-status-brick text-sm">{extracted.error}</div>
           )}
         </div>
       )}

@@ -3,11 +3,14 @@ import io
 import json
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from analytics import get_analytics_overview
 from assignment import assign_rep_to_lead, rebalance_overloaded_territories, recommend_reps_for_lead
@@ -947,3 +950,30 @@ def list_audit_logs(status: Optional[str] = None, limit: int = Query(default=100
         return [dict(r) for r in rows]
     finally:
         conn.close()
+
+
+# ── Serve Built React Frontend in Single-Service Production (Render/Docker) ──
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+if not STATIC_DIR.exists():
+    STATIC_DIR = Path.cwd() / "static"
+
+if STATIC_DIR.is_dir():
+    assets_dir = STATIC_DIR / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str):
+        first_seg = full_path.split("/", 1)[0]
+        if first_seg in ("api", "docs", "openapi.json", "health", "redoc"):
+            raise HTTPException(status_code=404, detail="Not found")
+        candidate = (STATIC_DIR / full_path).resolve()
+        try:
+            if full_path and candidate.is_file() and str(candidate).startswith(str(STATIC_DIR.resolve())):
+                return FileResponse(str(candidate))
+        except Exception:
+            pass
+        index_file = STATIC_DIR / "index.html"
+        if index_file.is_file():
+            return FileResponse(str(index_file))
+        raise HTTPException(status_code=404, detail="Frontend bundle not found")

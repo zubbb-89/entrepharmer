@@ -1,31 +1,23 @@
 import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Search, Filter, LayoutList, Columns, AlertTriangle, Loader2, ChevronRight } from 'lucide-react'
+import { Search, LayoutList, Columns, Loader2, ChevronRight } from 'lucide-react'
 import { getLeads } from '../api/client.js'
 import { useRBAC } from '../App.jsx'
+import { EmptyStateIllustration, StatusDot } from '../components/EditorialUI.jsx'
 
 const STAGES = ['New', 'Qualified', 'Assigned', 'Proposal', 'Negotiation', 'Closed Won', 'Closed Lost']
-const STAGE_COLORS = {
-  New: 'border-slate-600', Qualified: 'border-blue-500', Assigned: 'border-teal-500', Proposal: 'border-purple-500',
-  Negotiation: 'border-amber-500', 'Closed Won': 'border-green-500', 'Closed Lost': 'border-red-500/40',
-}
-const TIER_BADGE = {
-  Hot: 'bg-red-500/20 text-red-400 border border-red-500/30',
-  Warm: 'bg-amber-500/20 text-amber-400 border border-amber-500/30',
-  Cold: 'bg-blue-500/20 text-blue-400 border border-blue-500/30',
+
+const TIER_TONE = {
+  Hot: 'brick',
+  Warm: 'amber',
+  Cold: 'neutral',
 }
 
-function PriorityBadge({ tier }) {
-  return <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${TIER_BADGE[tier] || ''}`}>{tier}</span>
-}
-function ConsentBadge({ status }) {
-  const colors = {
-    'Opted-In': 'bg-green-500/20 text-green-400',
-    'Opted-Out': 'bg-red-500/20 text-red-400',
-    'Pending': 'bg-slate-600/40 text-slate-400',
-    'Transactional-Only': 'bg-amber-500/20 text-amber-400',
-  }
-  return <span className={`text-xs px-2 py-0.5 rounded-full ${colors[status] || ''}`}>{status}</span>
+const CONSENT_TONE = {
+  'Opted-In': 'sage',
+  'Opted-Out': 'brick',
+  'Pending': 'amber',
+  'Transactional-Only': 'neutral',
 }
 
 function LeadCard({ lead, onClick }) {
@@ -33,26 +25,27 @@ function LeadCard({ lead, onClick }) {
   return (
     <div
       onClick={onClick}
-      className={`bg-slate-800/80 border rounded-xl p-3 cursor-pointer hover:border-teal-600/50 transition-all ${stalled ? 'border-red-500/40' : 'border-slate-700/50'}`}
+      className={`hover-lift bg-surface border rounded-sm p-3.5 cursor-pointer ${
+        stalled ? 'border-clay/50' : 'border-hairline hover:border-strong'
+      }`}
     >
-      <div className="flex items-start justify-between gap-2 mb-2">
-        <p className="text-sm font-semibold text-white leading-tight truncate">{lead.organization_name}</p>
-        <PriorityBadge tier={lead.priority_tier} />
+      <div className="flex items-start justify-between gap-2 mb-1.5">
+        <p className="font-display text-sm text-ink-primary leading-snug line-clamp-2">
+          {lead.organization_name}
+        </p>
       </div>
-      <p className="text-xs text-slate-400 truncate">{lead.contact_name} · {lead.contact_role}</p>
-      <div className="flex items-center gap-2 mt-2 flex-wrap">
-        <span className="text-xs text-teal-400">₹{lead.estimated_value_lakhs}L</span>
-        <span className="text-xs text-slate-500">Score: {Math.round(lead.conversion_score)}</span>
-        {stalled && <span className="text-xs bg-red-500/20 text-red-400 px-1.5 py-0.5 rounded-full border border-red-500/30">🚨 Stalled {lead.days_in_stage}d</span>}
-        {lead.consent_status === 'Opted-Out' && (
-          <span className="text-[11px] bg-red-500/20 text-red-300 px-1.5 py-0.5 rounded-full border border-red-500/30">
-            🛡️ DPDP 90d Suppression
-          </span>
-        )}
+      <p className="text-xs text-ink-secondary truncate">
+        {lead.contact_name} · {lead.territory}
+      </p>
+      <div className="flex items-center justify-between gap-2 mt-3 pt-2.5 border-t border-hairline text-xs tabular-nums-data">
+        <StatusDot tone={TIER_TONE[lead.priority_tier] || 'neutral'} label={`${lead.priority_tier} · ${Math.round(lead.conversion_score)}`} />
+        <span className="font-medium text-pine">₹{lead.estimated_value_lakhs}L</span>
       </div>
-      {lead.assigned_rep_name && (
-        <p className="text-xs text-slate-500 mt-1">👤 {lead.assigned_rep_name}</p>
-      )}
+      <div className="flex items-center justify-between mt-2 text-[11px] text-ink-muted">
+        <span>{lead.assigned_rep_name || 'Unassigned'}</span>
+        {stalled && <span className="text-clay font-medium">Stalled {lead.days_in_stage}d</span>}
+        {!stalled && lead.consent_status === 'Opted-Out' && <span className="text-status-brick">DPDP 90d</span>}
+      </div>
     </div>
   )
 }
@@ -81,105 +74,158 @@ export default function Pipeline() {
         ...(search ? { search } : {}),
       }
       const res = await getLeads(params)
-      setLeads(res.data)
+      setLeads(res.data || [])
     } catch (e) { console.error(e) }
     finally { setLoading(false) }
   }
 
   useEffect(() => { load() }, [role, repId, filterStage, filterTier, filterConsent, stalledOnly])
-  const handleSearch = () => load()
 
   const byStage = (stage) => leads.filter(l => l.stage === stage)
   const totalValue = leads.reduce((s, l) => s + (l.estimated_value_lakhs || 0), 0)
   const stalledCount = leads.filter(l => l.days_in_stage >= 10 && !['Closed Won', 'Closed Lost'].includes(l.stage)).length
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between flex-wrap gap-3">
+    <div className="space-y-6">
+      {/* Header */}
+      <header className="fade-up flex items-end justify-between flex-wrap gap-4 pb-5 border-b border-hairline">
         <div>
-          <h1 className="text-2xl font-bold text-white">Pipeline</h1>
-          <p className="text-sm text-slate-400">{leads.length} leads · ₹{totalValue.toFixed(1)}L · {stalledCount} stalled</p>
+          <p className="text-xs uppercase tracking-wider text-ink-muted mb-1">Active Commercial Book</p>
+          <h1 className="font-display text-3xl text-ink-primary">Opportunity Pipeline</h1>
+          <p className="text-sm text-ink-secondary mt-1 tabular-nums-data">
+            {leads.length} opportunities · ₹{totalValue.toFixed(1)}L total value · {stalledCount} stalled 10+ days
+          </p>
         </div>
-        <div className="flex items-center gap-2">
-          <button onClick={() => setView('table')} className={`p-2 rounded-lg transition-colors ${view === 'table' ? 'bg-teal-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-white'}`}><LayoutList size={18} /></button>
-          <button onClick={() => setView('kanban')} className={`p-2 rounded-lg transition-colors ${view === 'kanban' ? 'bg-teal-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-white'}`}><Columns size={18} /></button>
+        <div className="flex items-center gap-1 border border-hairline bg-surface rounded-sm p-1">
+          <button
+            onClick={() => setView('table')}
+            aria-label="Table view"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs text-xs font-medium transition-colors ${
+              view === 'table' ? 'bg-pine text-pine-fg' : 'text-ink-secondary hover:text-ink-primary'
+            }`}
+          >
+            <LayoutList size={14} /> Table
+          </button>
+          <button
+            onClick={() => setView('kanban')}
+            aria-label="Kanban view"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs text-xs font-medium transition-colors ${
+              view === 'kanban' ? 'bg-pine text-pine-fg' : 'text-ink-secondary hover:text-ink-primary'
+            }`}
+          >
+            <Columns size={14} /> Stages
+          </button>
         </div>
-      </div>
+      </header>
 
       {/* Filters */}
-      <div className="flex flex-wrap gap-2 items-center">
-        <div className="flex items-center gap-2 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 flex-1 min-w-48">
-          <Search size={14} className="text-slate-400" />
+      <div className="fade-up stagger-1 flex flex-wrap gap-2.5 items-center">
+        <div className="flex items-center gap-2 bg-surface border border-hairline focus-within:border-pine rounded-xs px-3 py-2 flex-1 min-w-[220px]">
+          <Search size={14} className="text-ink-muted" />
           <input
             value={search}
             onChange={e => setSearch(e.target.value)}
-            onKeyDown={e => e.key === 'Enter' && handleSearch()}
-            placeholder="Search org, contact, therapeutic area…"
-            className="bg-transparent text-sm text-slate-200 placeholder-slate-500 flex-1 focus:outline-none"
+            onKeyDown={e => e.key === 'Enter' && load()}
+            placeholder="Search organization, contact, therapeutic area… (Enter)"
+            className="bg-transparent text-sm text-ink-primary placeholder-ink-muted flex-1 focus:outline-none"
           />
         </div>
         {[
-          { label: 'All Tiers', value: '', setter: setFilterTier, current: filterTier, opts: ['Hot', 'Warm', 'Cold'] },
-          { label: 'All Stages', value: '', setter: setFilterStage, current: filterStage, opts: STAGES },
-          { label: 'All Consent', value: '', setter: setFilterConsent, current: filterConsent, opts: ['Opted-In', 'Pending', 'Opted-Out', 'Transactional-Only'] },
+          { label: 'All Priorities', setter: setFilterTier, current: filterTier, opts: ['Hot', 'Warm', 'Cold'] },
+          { label: 'All Stages', setter: setFilterStage, current: filterStage, opts: STAGES },
+          { label: 'All Consent', setter: setFilterConsent, current: filterConsent, opts: ['Opted-In', 'Pending', 'Opted-Out', 'Transactional-Only'] },
         ].map(({ label, setter, current, opts }) => (
-          <select key={label} value={current} onChange={e => setter(e.target.value)}
-            className="bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-300 focus:outline-none focus:border-teal-500">
+          <select
+            key={label}
+            value={current}
+            onChange={e => setter(e.target.value)}
+            className="bg-surface border border-hairline rounded-xs px-3 py-2 text-xs text-ink-primary focus:outline-none focus:border-pine"
+          >
             <option value="">{label}</option>
             {opts.map(o => <option key={o} value={o}>{o}</option>)}
           </select>
         ))}
-        <label className="flex items-center gap-2 text-sm text-slate-400 cursor-pointer">
-          <input type="checkbox" checked={stalledOnly} onChange={e => setStalledOnly(e.target.checked)} className="accent-red-500" />
-          <AlertTriangle size={14} className="text-red-400" /> Stalled Only
+        <label className="inline-flex items-center gap-2 text-xs text-ink-secondary px-2 py-1.5 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={stalledOnly}
+            onChange={e => setStalledOnly(e.target.checked)}
+            className="accent-clay"
+          />
+          <span>Stalled only (&ge; 10d)</span>
         </label>
       </div>
 
       {loading ? (
-        <div className="flex justify-center py-16"><Loader2 className="animate-spin text-teal-400" size={32} /></div>
+        <div className="flex justify-center py-16">
+          <Loader2 className="animate-spin text-pine" size={28} />
+        </div>
+      ) : leads.length === 0 ? (
+        <div className="bg-surface border border-hairline rounded-md">
+          <EmptyStateIllustration
+            title="No matching opportunities"
+            subtitle="Try clearing one of the stage, priority, or consent filters."
+          />
+        </div>
       ) : view === 'table' ? (
-        /* ── Table View ── */
-        <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl overflow-hidden">
+        <div className="fade-up stagger-2 bg-surface border border-hairline rounded-md overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="border-b border-slate-700">
-                <tr className="text-xs text-slate-400">
-                  {['Organization', 'Contact', 'Territory', 'Stage', 'Score', 'Value (₹L)', 'Consent', 'Priority', 'Rep', ''].map(h => (
-                    <th key={h} className="text-left py-3 px-4 font-medium">{h}</th>
-                  ))}
+            <table className="w-full text-[13px]">
+              <thead>
+                <tr className="border-b border-hairline text-xs text-ink-muted">
+                  <th className="text-left font-medium py-3.5 px-5">Organization</th>
+                  <th className="text-left font-medium py-3.5 px-4">Contact</th>
+                  <th className="text-left font-medium py-3.5 px-4">Territory</th>
+                  <th className="text-left font-medium py-3.5 px-4">Stage</th>
+                  <th className="text-right font-medium py-3.5 px-4">Score</th>
+                  <th className="text-right font-medium py-3.5 px-4">Value</th>
+                  <th className="text-left font-medium py-3.5 px-4">Consent</th>
+                  <th className="text-left font-medium py-3.5 px-4">Priority</th>
+                  <th className="text-left font-medium py-3.5 px-4">Owner</th>
+                  <th className="py-3.5 px-4" />
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-hairline tabular-nums-data">
                 {leads.map(l => {
                   const stalled = l.days_in_stage >= 10 && !['Closed Won', 'Closed Lost'].includes(l.stage)
                   return (
                     <tr
                       key={l.id}
                       onClick={() => navigate(`/leads/${l.id}`)}
-                      className="border-b border-slate-800 hover:bg-slate-700/30 cursor-pointer transition-colors"
+                      className="group hover:bg-subtle/60 cursor-pointer transition-colors"
                     >
-                      <td className="py-3 px-4">
-                        <div className="font-medium text-white">{l.organization_name}</div>
-                        {stalled && <span className="text-xs text-red-400">🚨 {l.days_in_stage}d stalled</span>}
+                      <td className="py-3.5 px-5">
+                        <span className="font-medium text-ink-primary group-hover:underline">
+                          {l.organization_name}
+                        </span>
+                        {stalled && (
+                          <span className="block text-[11px] text-clay mt-0.5">
+                            Stalled {l.days_in_stage}d in stage
+                          </span>
+                        )}
                       </td>
-                      <td className="py-3 px-4 text-slate-400">{l.contact_name}</td>
-                      <td className="py-3 px-4 text-slate-400">{l.territory}</td>
-                      <td className="py-3 px-4 text-slate-300">{l.stage}</td>
-                      <td className="py-3 px-4 font-semibold text-white">{Math.round(l.conversion_score)}</td>
-                      <td className="py-3 px-4 text-teal-400">₹{l.estimated_value_lakhs}</td>
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <ConsentBadge status={l.consent_status} />
-                          {l.consent_status === 'Opted-Out' && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-500/15 text-red-300 border border-red-500/30">
-                              DPDP 90d
-                            </span>
-                          )}
-                        </div>
+                      <td className="py-3.5 px-4 text-ink-secondary">{l.contact_name}</td>
+                      <td className="py-3.5 px-4 text-ink-secondary">{l.territory}</td>
+                      <td className="py-3.5 px-4 text-ink-primary">{l.stage}</td>
+                      <td className="py-3.5 px-4 text-right font-medium text-ink-primary">
+                        {Math.round(l.conversion_score)}
                       </td>
-                      <td className="py-3 px-4"><PriorityBadge tier={l.priority_tier} /></td>
-                      <td className="py-3 px-4 text-xs text-slate-500">{l.assigned_rep_name || '—'}</td>
-                      <td className="py-3 px-4"><ChevronRight size={14} className="text-slate-500" /></td>
+                      <td className="py-3.5 px-4 text-right text-pine font-medium">
+                        ₹{l.estimated_value_lakhs}L
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <StatusDot
+                          tone={CONSENT_TONE[l.consent_status] || 'neutral'}
+                          label={l.consent_status === 'Opted-Out' ? 'Opted-Out · 90d' : l.consent_status}
+                        />
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <StatusDot tone={TIER_TONE[l.priority_tier] || 'neutral'} label={l.priority_tier} />
+                      </td>
+                      <td className="py-3.5 px-4 text-xs text-ink-muted">{l.assigned_rep_name || 'Unassigned'}</td>
+                      <td className="py-3.5 px-4 text-right">
+                        <ChevronRight size={14} className="text-ink-muted inline" />
+                      </td>
                     </tr>
                   )
                 })}
@@ -188,22 +234,28 @@ export default function Pipeline() {
           </div>
         </div>
       ) : (
-        /* ── Kanban View ── */
-        <div className="flex gap-4 overflow-x-auto pb-4">
+        <div className="fade-up stagger-2 flex gap-4 overflow-x-auto pb-4 scroll-snap-row">
           {STAGES.map(stage => {
             const stageLeads = byStage(stage)
+            const stageVal = stageLeads.reduce((s, l) => s + (l.estimated_value_lakhs || 0), 0)
             return (
-              <div key={stage} className={`flex-shrink-0 w-64 bg-slate-800/60 border-t-2 ${STAGE_COLORS[stage]} rounded-xl overflow-hidden`}>
-                <div className="p-3 border-b border-slate-700/50">
-                  <span className="text-xs font-semibold text-slate-300">{stage}</span>
-                  <span className="ml-2 text-xs bg-slate-700 text-slate-400 px-1.5 py-0.5 rounded-full">{stageLeads.length}</span>
-                  <div className="text-xs text-slate-500 mt-0.5">₹{stageLeads.reduce((s, l) => s + l.estimated_value_lakhs, 0).toFixed(1)}L</div>
+              <div
+                key={stage}
+                className="flex-shrink-0 w-64 bg-subtle/40 border border-hairline rounded-md flex flex-col"
+              >
+                <div className="px-4 py-3 border-b border-hairline flex items-baseline justify-between">
+                  <span className="font-display text-sm text-ink-primary">{stage}</span>
+                  <span className="text-xs text-ink-muted tabular-nums-data">
+                    {stageLeads.length} · ₹{stageVal.toFixed(0)}L
+                  </span>
                 </div>
-                <div className="p-2 space-y-2 max-h-[calc(100vh-280px)] overflow-y-auto scrollbar-thin">
+                <div className="p-2.5 space-y-2.5 max-h-[calc(100vh-300px)] overflow-y-auto scrollbar-thin">
                   {stageLeads.map(l => (
                     <LeadCard key={l.id} lead={l} onClick={() => navigate(`/leads/${l.id}`)} />
                   ))}
-                  {stageLeads.length === 0 && <p className="text-xs text-slate-600 p-2 text-center">No leads</p>}
+                  {stageLeads.length === 0 && (
+                    <p className="text-xs text-ink-muted py-6 text-center">No leads in {stage}</p>
+                  )}
                 </div>
               </div>
             )

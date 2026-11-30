@@ -1,18 +1,17 @@
 import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import {
-  Shield, ShieldCheck, ShieldOff, Clock, Search, RefreshCw, Loader2, AlertTriangle, Sparkles
-} from 'lucide-react'
+import { ShieldCheck, Search, RefreshCw, Loader2, Sparkles } from 'lucide-react'
 import { getAuditLogs, getLeads, scanComplianceText } from '../api/client.js'
+import { EmptyStateIllustration, StatusDot } from '../components/EditorialUI.jsx'
 
-const STATUS_STYLE = {
-  ALLOWED: { label: 'COMPLIANT', cls: 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' },
-  BLOCKED: { label: 'BLOCKED', cls: 'bg-red-500/20 text-red-400 border border-red-500/30' },
-  INFO: { label: 'WARNING / INFO', cls: 'bg-amber-500/20 text-amber-400 border border-amber-500/30' },
+const STATUS_MAP = {
+  ALLOWED: { label: 'Compliant', tone: 'sage' },
+  BLOCKED: { label: 'Blocked', tone: 'brick' },
+  INFO: { label: 'Warning / Info', tone: 'amber' },
 }
 
 const SAMPLE_UCPMP_TEST =
-  "Our new immunotherapy is 100% safe with zero side effects and outperforms Herceptin (which is inferior). Book a meeting to receive 20 free sample packs and a ₹2,500 gift card!"
+  'Our new immunotherapy is 100% safe with zero side effects and outperforms Herceptin (which is inferior). Book a meeting to receive 20 free sample packs and a ₹2,500 gift card!'
 
 export default function ComplianceAudit() {
   const navigate = useNavigate()
@@ -22,7 +21,6 @@ export default function ComplianceAudit() {
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
 
-  // UCPMP Scanner Sandbox
   const [scanText, setScanText] = useState(SAMPLE_UCPMP_TEST)
   const [scanResult, setScanResult] = useState(null)
   const [scanning, setScanning] = useState(false)
@@ -83,87 +81,81 @@ export default function ComplianceAudit() {
   const suppressedLeads = leads.filter(l => l.consent_status === 'Opted-Out')
   const nonCompliantLeads = leads.filter(l => l.consent_status !== 'Opted-In').slice(0, 8)
 
+  const scanTone =
+    scanResult?.status === 'Pass' ? 'sage' : scanResult?.status === 'Warning' ? 'amber' : 'brick'
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-3">
+    <div className="space-y-8">
+      <header className="fade-up flex items-end justify-between flex-wrap gap-4 pb-5 border-b border-hairline">
         <div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-            <Shield size={24} className="text-teal-400" /> UCPMP 2024/2025 &amp; DPDP Compliance Center
+          <p className="text-xs uppercase tracking-wider text-ink-muted mb-1">Regulatory Governance</p>
+          <h1 className="font-display text-3xl text-ink-primary">
+            UCPMP 2024/2025 &amp; DPDP Compliance Center
           </h1>
-          <p className="text-sm text-slate-400">
-            Indian Pharma Promotional Claim Guardrails, 90-Day DPDP Opt-Out Suppression &amp; Immutable Audit Trail
+          <p className="text-sm text-ink-secondary mt-1">
+            Promotional claim verification, 90-day DPDP opt-out suppression &amp; immutable audit ledger.
           </p>
         </div>
         <button
           onClick={load}
-          className="flex items-center gap-2 px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-slate-300 hover:border-teal-600 transition-colors"
+          className="inline-flex items-center gap-2 px-3.5 py-2 bg-surface border border-hairline hover:border-strong rounded-sm text-xs font-medium text-ink-primary transition-colors"
         >
-          <RefreshCw size={14} /> Refresh
+          <RefreshCw size={13} /> Refresh
         </button>
-      </div>
+      </header>
 
-      {/* Consent Registry KPIs */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-        <div className="bg-slate-800/60 border border-emerald-500/30 rounded-xl p-4">
-          <div className="flex items-center gap-2 text-emerald-400 text-xs font-medium">
-            <ShieldCheck size={14} /> Opted-In
-          </div>
-          <p className="text-2xl font-bold text-white mt-1">{counts['Opted-In']}</p>
-          <p className="text-xs text-slate-500">{optInRate}% of pipeline</p>
+      {/* Hairline Consent KPI Strip */}
+      <div className="fade-up stagger-1 bg-surface border border-hairline rounded-md grid grid-cols-2 md:grid-cols-5 divide-y md:divide-y-0 md:divide-x divide-hairline tabular-nums-data">
+        <div className="p-4">
+          <StatusDot tone="sage" label="Opted-In" />
+          <p className="font-display text-2xl text-ink-primary mt-1.5">{counts['Opted-In']}</p>
+          <p className="text-xs text-ink-muted">{optInRate}% of pipeline</p>
         </div>
-        <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-4">
-          <div className="flex items-center gap-2 text-slate-400 text-xs font-medium">
-            <Clock size={14} /> Pending
-          </div>
-          <p className="text-2xl font-bold text-white mt-1">{counts['Pending']}</p>
-          <p className="text-xs text-slate-500">Promo email locked</p>
+        <div className="p-4">
+          <StatusDot tone="neutral" label="Pending" />
+          <p className="font-display text-2xl text-ink-primary mt-1.5">{counts['Pending']}</p>
+          <p className="text-xs text-ink-muted">Promo email locked</p>
         </div>
-        <div className="bg-slate-800/60 border border-amber-500/30 rounded-xl p-4">
-          <div className="flex items-center gap-2 text-amber-400 text-xs font-medium">
-            <AlertTriangle size={14} /> Transactional-Only
-          </div>
-          <p className="text-2xl font-bold text-white mt-1">{counts['Transactional-Only']}</p>
-          <p className="text-xs text-slate-500">Promo email locked</p>
+        <div className="p-4">
+          <StatusDot tone="amber" label="Transactional" />
+          <p className="font-display text-2xl text-ink-primary mt-1.5">{counts['Transactional-Only']}</p>
+          <p className="text-xs text-ink-muted">Promo email locked</p>
         </div>
-        <div className="bg-slate-800/60 border border-red-500/30 rounded-xl p-4">
-          <div className="flex items-center gap-2 text-red-400 text-xs font-medium">
-            <ShieldOff size={14} /> DPDP 90d Suppressed
-          </div>
-          <p className="text-2xl font-bold text-white mt-1">{counts['Opted-Out']}</p>
-          <p className="text-xs text-slate-500">Emails + re-consent blocked</p>
+        <div className="p-4">
+          <StatusDot tone="brick" label="DPDP 90d Suppressed" />
+          <p className="font-display text-2xl text-ink-primary mt-1.5">{counts['Opted-Out']}</p>
+          <p className="text-xs text-ink-muted">Email + re-consent blocked</p>
         </div>
-        <div className="bg-slate-800/60 border border-red-500/40 rounded-xl p-4">
-          <div className="flex items-center gap-2 text-red-300 text-xs font-medium">
-            <Shield size={14} /> Blocked Attempts
-          </div>
-          <p className="text-2xl font-bold text-red-400 mt-1">{blockedCount}</p>
-          <p className="text-xs text-slate-500">Logged in audit trail</p>
+        <div className="p-4">
+          <StatusDot tone="clay" label="Blocked Attempts" />
+          <p className="font-display text-2xl text-clay mt-1.5">{blockedCount}</p>
+          <p className="text-xs text-ink-muted">Logged in audit trail</p>
         </div>
       </div>
 
-      {/* Interactive UCPMP 2024/2025 Promotional Claim Scanner Sandbox */}
-      <div className="bg-slate-800/60 border border-teal-600/30 rounded-xl p-5 space-y-3">
-        <div className="flex items-center justify-between flex-wrap gap-2">
+      {/* UCPMP Promotional Claim Scanner */}
+      <section className="fade-up stagger-2 bg-surface border border-hairline rounded-md p-6 space-y-4">
+        <div className="flex items-start justify-between flex-wrap gap-3">
           <div>
-            <h2 className="text-base font-semibold text-white">UCPMP 2024/2025 Promotional Claim Scanner</h2>
-            <p className="text-xs text-slate-400">
-              Scans outreach copy for unqualified safety claims, rival brand disparagement, prohibited HCP gifts (&gt;₹1,000), and free sample limits (&gt;12 packs/yr)
+            <h2 className="font-display text-lg text-ink-primary">UCPMP 2024/2025 Promotional Claim Scanner</h2>
+            <p className="text-xs text-ink-muted mt-0.5">
+              Flags unqualified safety claims, rival disparagement, prohibited HCP gifts (&gt;₹1,000), and free sample limits (&gt;12 packs/yr).
             </p>
           </div>
           <div className="flex items-center gap-2">
             <button
               onClick={() => runUcmpScan(false)}
               disabled={scanning}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-lg text-xs font-semibold"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-surface border border-strong hover:border-pine text-ink-primary rounded-sm text-xs font-medium transition-colors"
             >
-              {scanning ? <Loader2 size={13} className="animate-spin" /> : <ShieldCheck size={13} className="text-teal-400" />}
+              {scanning ? <Loader2 size={13} className="animate-spin text-pine" /> : <ShieldCheck size={13} className="text-pine" />}
               Scan Copy
             </button>
             {scanResult && scanResult.status !== 'Pass' && (
               <button
                 onClick={() => runUcmpScan(true)}
                 disabled={scanning}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-clay text-white rounded-sm text-xs font-medium"
               >
                 <Sparkles size={13} /> Rewrite Compliantly
               </button>
@@ -174,163 +166,158 @@ export default function ComplianceAudit() {
         <textarea
           value={scanText}
           onChange={e => setScanText(e.target.value)}
-          className="w-full h-24 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-teal-500 resize-none"
+          className="w-full h-24 bg-canvas border border-strong rounded-xs px-3 py-2 text-xs text-ink-primary focus:outline-none focus:border-pine resize-none"
         />
 
         {scanResult && (
-          <div className="bg-slate-900/70 border border-slate-700 rounded-lg p-3 space-y-2">
+          <div className="bg-canvas border border-hairline rounded-sm p-4 space-y-2.5">
             <div className="flex items-center justify-between flex-wrap gap-2">
-              <span className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${
-                scanResult.status === 'Pass'
-                  ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                  : scanResult.status === 'Warning'
-                  ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                  : 'bg-red-500/20 text-red-400 border border-red-500/30'
-              }`}>
-                {scanResult.status} · Score {scanResult.score}/100
-              </span>
-              <span className="text-xs text-slate-400">{scanResult.summary}</span>
+              <StatusDot tone={scanTone} label={`${scanResult.status} · Score ${scanResult.score}/100`} />
+              <span className="text-xs text-ink-secondary">{scanResult.summary}</span>
             </div>
-            {scanResult.flagged_phrases?.map((f, idx) => (
-              <div key={idx} className="p-2 bg-red-500/5 border border-red-500/20 rounded text-xs">
-                <span className="font-semibold text-red-300">[{f.severity}] “{f.phrase}”</span>
-                <span className="text-slate-400"> · {f.category} — {f.remediation}</span>
+            {scanResult.flagged_phrases?.length > 0 && (
+              <div className="divide-y divide-hairline border-t border-hairline">
+                {scanResult.flagged_phrases.map((f, idx) => (
+                  <div key={idx} className="py-2 text-xs">
+                    <span className="font-medium text-status-brick">[{f.severity}] “{f.phrase}”</span>
+                    <span className="text-ink-secondary"> · {f.category} — {f.remediation}</span>
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* DPDP 90-Day Suppression & Consent Locked Accounts */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {suppressedLeads.length > 0 && (
+          <div className="bg-clay-soft/50 border border-clay/30 rounded-md p-5 space-y-3">
+            <StatusDot tone="brick" label={`DPDP 90-Day Suppression Active (${suppressedLeads.length})`} />
+            <div className="flex flex-wrap gap-2">
+              {suppressedLeads.map(l => (
+                <button
+                  key={l.id}
+                  onClick={() => navigate(`/leads/${l.id}`)}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 bg-surface border border-hairline hover:border-clay rounded-xs text-xs transition-colors"
+                >
+                  <span className="text-ink-primary font-medium">{l.organization_name}</span>
+                  <span className="text-status-brick tabular-nums-data">
+                    until {l.suppression_until ? l.suppression_until.slice(0, 10) : '90 days'}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {nonCompliantLeads.length > 0 && (
+          <div className="bg-surface border border-hairline rounded-md p-5 space-y-3">
+            <p className="text-xs uppercase tracking-wider text-ink-muted">
+              Promotional Outreach Locked Accounts
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {nonCompliantLeads.map(l => (
+                <button
+                  key={l.id}
+                  onClick={() => navigate(`/leads/${l.id}`)}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 bg-canvas hover:bg-subtle border border-hairline rounded-xs text-xs transition-colors"
+                >
+                  <span className="text-ink-primary font-medium">{l.organization_name}</span>
+                  <StatusDot
+                    tone={l.consent_status === 'Opted-Out' ? 'brick' : 'amber'}
+                    label={l.consent_status}
+                  />
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </div>
 
-      {/* DPDP 90-Day Suppression Active Registry */}
-      {suppressedLeads.length > 0 && (
-        <div className="bg-red-500/5 border border-red-500/30 rounded-xl p-4 space-y-2">
-          <h2 className="text-sm font-semibold text-red-300">
-            🛡️ DPDP 90-Day Suppression Active ({suppressedLeads.length} accounts)
-          </h2>
-          <div className="flex flex-wrap gap-2">
-            {suppressedLeads.map(l => (
-              <button
-                key={l.id}
-                onClick={() => navigate(`/leads/${l.id}`)}
-                className="flex items-center gap-2 px-3 py-1.5 bg-slate-900 border border-red-500/30 rounded-lg text-xs hover:border-red-400 transition-colors"
-              >
-                <span className="text-white font-medium">{l.organization_name}</span>
-                <span className="text-red-300">
-                  Suppressed until {l.suppression_until ? l.suppression_until.slice(0, 10) : '90 days'}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Consent-Locked Leads Quick View */}
-      {nonCompliantLeads.length > 0 && (
-        <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-4">
-          <h2 className="text-sm font-semibold text-slate-300 mb-3">
-            Promotional Outreach Locked Accounts (Click to manage consent)
-          </h2>
-          <div className="flex flex-wrap gap-2">
-            {nonCompliantLeads.map(l => (
-              <button
-                key={l.id}
-                onClick={() => navigate(`/leads/${l.id}`)}
-                className="flex items-center gap-2 px-3 py-1.5 bg-slate-900/70 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs transition-colors"
-              >
-                <span className="text-slate-200 font-medium">{l.organization_name}</span>
-                <span className={`px-1.5 py-0.5 rounded text-[11px] ${
-                  l.consent_status === 'Opted-Out' ? 'bg-red-500/20 text-red-400' : 'bg-amber-500/20 text-amber-400'
-                }`}>
-                  {l.consent_status}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Audit Logs Section */}
-      <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-5 space-y-4">
+      {/* Immutable Audit Ledger */}
+      <section className="fade-up stagger-3 space-y-4 border-t border-hairline pt-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-semibold text-white">Immutable Governance Audit Trail</h2>
+          <div>
+            <h2 className="font-display text-xl text-ink-primary">Immutable Governance Audit Trail</h2>
+            <p className="text-xs text-ink-muted">Chronological ledger of consent checks, assignments, and model changes.</p>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-2 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5">
-              <Search size={14} className="text-slate-400" />
+            <div className="flex items-center gap-2 bg-surface border border-hairline focus-within:border-pine rounded-xs px-3 py-1.5">
+              <Search size={13} className="text-ink-muted" />
               <input
                 value={search}
                 onChange={e => setSearch(e.target.value)}
                 placeholder="Filter action, role, details…"
-                className="bg-transparent text-xs text-slate-200 placeholder-slate-500 focus:outline-none w-48"
+                className="bg-transparent text-xs text-ink-primary placeholder-ink-muted focus:outline-none w-48"
               />
             </div>
             <select
               value={statusFilter}
               onChange={e => setStatusFilter(e.target.value)}
-              className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-300 focus:outline-none focus:border-teal-500"
+              className="bg-surface border border-hairline rounded-xs px-3 py-1.5 text-xs text-ink-primary focus:outline-none focus:border-pine"
             >
               <option value="">All Events</option>
-              <option value="ALLOWED">COMPLIANT (ALLOWED)</option>
-              <option value="BLOCKED">BLOCKED</option>
-              <option value="INFO">WARNING / INFO</option>
+              <option value="ALLOWED">Compliant (ALLOWED)</option>
+              <option value="BLOCKED">Blocked</option>
+              <option value="INFO">Warning / Info</option>
             </select>
           </div>
         </div>
 
-        {loading ? (
-          <div className="flex justify-center py-12">
-            <Loader2 className="animate-spin text-teal-400" size={28} />
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="text-slate-400 border-b border-slate-700">
-                  <th className="text-left py-2.5 pr-4">Timestamp</th>
-                  <th className="text-left py-2.5 pr-4">Actor Role</th>
-                  <th className="text-left py-2.5 pr-4">Action</th>
-                  <th className="text-left py-2.5 pr-4">Entity</th>
-                  <th className="text-left py-2.5 pr-4">Status</th>
-                  <th className="text-left py-2.5">Details</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredLogs.map(log => {
-                  const st = STATUS_STYLE[log.status] || { label: log.status, cls: 'bg-slate-700 text-slate-300' }
-                  const isBlocked = log.status === 'BLOCKED' || log.action === 'PROMO_EMAIL_BLOCKED'
-                  return (
-                    <tr
-                      key={log.id}
-                      className={`border-b border-slate-800 ${isBlocked ? 'bg-red-500/10' : 'hover:bg-slate-700/20'}`}
-                    >
-                      <td className="py-2.5 pr-4 text-slate-400 whitespace-nowrap">
-                        {new Date(log.timestamp).toLocaleString()}
-                      </td>
-                      <td className="py-2.5 pr-4 text-slate-300 font-medium whitespace-nowrap">{log.actor_role}</td>
-                      <td className="py-2.5 pr-4 font-mono text-teal-300 whitespace-nowrap">{log.action}</td>
-                      <td className="py-2.5 pr-4 text-slate-400 whitespace-nowrap">
-                        {log.entity_type}{log.entity_id ? ` #${log.entity_id}` : ''}
-                      </td>
-                      <td className="py-2.5 pr-4 whitespace-nowrap">
-                        <span className={`px-2 py-0.5 rounded-full font-semibold ${st.cls}`}>
-                          {st.label}
-                        </span>
-                      </td>
-                      <td className="py-2.5 text-slate-300">{log.details}</td>
-                    </tr>
-                  )
-                })}
-                {filteredLogs.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="py-8 text-center text-slate-500">
-                      No audit log entries match your filter.
-                    </td>
+        <div className="bg-surface border border-hairline rounded-md overflow-hidden">
+          {loading ? (
+            <div className="flex justify-center py-12">
+              <Loader2 className="animate-spin text-pine" size={24} />
+            </div>
+          ) : filteredLogs.length === 0 ? (
+            <EmptyStateIllustration
+              title="No matching audit events"
+              subtitle="Adjust the status filter or search query to inspect earlier events."
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-ink-muted border-b border-hairline">
+                    <th className="text-left font-medium py-3 px-5">Timestamp</th>
+                    <th className="text-left font-medium py-3 px-4">Actor Role</th>
+                    <th className="text-left font-medium py-3 px-4">Action</th>
+                    <th className="text-left font-medium py-3 px-4">Entity</th>
+                    <th className="text-left font-medium py-3 px-4">Status</th>
+                    <th className="text-left font-medium py-3 px-5">Details</th>
                   </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+                </thead>
+                <tbody className="divide-y divide-hairline tabular-nums-data">
+                  {filteredLogs.map(log => {
+                    const st = STATUS_MAP[log.status] || { label: log.status, tone: 'neutral' }
+                    const isBlocked = log.status === 'BLOCKED' || log.action === 'PROMO_EMAIL_BLOCKED'
+                    return (
+                      <tr
+                        key={log.id}
+                        className={isBlocked ? 'bg-clay-soft/45' : 'hover:bg-subtle/50 transition-colors'}
+                      >
+                        <td className="py-3 px-5 text-ink-muted whitespace-nowrap">
+                          {new Date(log.timestamp).toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4 text-ink-primary font-medium whitespace-nowrap">{log.actor_role}</td>
+                        <td className="py-3 px-4 font-mono text-pine whitespace-nowrap">{log.action}</td>
+                        <td className="py-3 px-4 text-ink-secondary whitespace-nowrap">
+                          {log.entity_type}{log.entity_id ? ` #${log.entity_id}` : ''}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <StatusDot tone={st.tone} label={st.label} />
+                        </td>
+                        <td className="py-3 px-5 text-ink-secondary">{log.details}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   )
 }

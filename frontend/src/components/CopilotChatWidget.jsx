@@ -1,111 +1,141 @@
 import React, { useState, useRef, useEffect } from 'react'
-import { MessageCircle, X, Send, Bot, Loader2 } from 'lucide-react'
+import { X, Send, Loader2, Sparkles } from 'lucide-react'
 import { chatWithCopilot } from '../api/client.js'
 import { useRBAC } from '../App.jsx'
 
-export default function CopilotChatWidget() {
+export default function CopilotChatWidget({ open, onClose }) {
   const { role, repId } = useRBAC()
-  const [open, setOpen] = useState(false)
   const [messages, setMessages] = useState([
-    { id: 0, role: 'assistant', text: '👋 Hi! I\'m the **Pipeline Copilot**. Ask me about your leads, stalled deals, rep capacity, or pipeline health.' }
+    {
+      id: 0,
+      role: 'assistant',
+      text: 'Ask about open pipeline value, stalled accounts, rep capacity, or compliance readiness.',
+    },
   ])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const bottomRef = useRef(null)
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
+    if (open) bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages, open])
 
-  const send = async () => {
-    const q = input.trim()
+  const send = async (overrideText) => {
+    const q = (overrideText ?? input).trim()
     if (!q || loading) return
-    setInput('')
+    if (!overrideText) setInput('')
     setMessages(prev => [...prev, { id: Date.now(), role: 'user', text: q }])
     setLoading(true)
     try {
       const res = await chatWithCopilot({ question: q, role, rep_id: repId || undefined })
       const data = res.data
-      setMessages(prev => [...prev, {
-        id: Date.now() + 1,
-        role: 'assistant',
-        text: data.answer,
-        provider: data.ai_provider,
-        metrics: data.metrics_snapshot,
-      }])
+      setMessages(prev => [
+        ...prev,
+        {
+          id: Date.now() + 1,
+          role: 'assistant',
+          text: data.answer,
+          provider: data.ai_provider,
+        },
+      ])
     } catch (e) {
-      setMessages(prev => [...prev, { id: Date.now() + 1, role: 'assistant', text: `⚠️ ${e.message}` }])
+      setMessages(prev => [...prev, { id: Date.now() + 1, role: 'assistant', text: e.message }])
     } finally {
       setLoading(false)
     }
   }
 
+  const quickPrompts = [
+    'Which deals are stalled right now?',
+    'Show top hot leads to prioritize',
+    'How is rep capacity looking?',
+  ]
+
   return (
     <>
-      {/* FAB */}
-      <button
-        onClick={() => setOpen(!open)}
-        className="no-print fixed bottom-14 right-5 z-50 w-14 h-14 rounded-full bg-teal-600 shadow-lg flex items-center justify-center text-white hover:bg-teal-500 transition-all"
-        title="Ask Pipeline Copilot"
+      {open && <div className="no-print fixed inset-0 bg-black/20 z-40" onClick={onClose} />}
+      <aside
+        aria-label="Ask EntrePharmer Copilot"
+        className={`no-print fixed top-0 right-0 h-full w-full sm:w-96 bg-surface border-l border-hairline z-50 flex flex-col transition-transform duration-300 shadow-soft ${
+          open ? 'translate-x-0' : 'translate-x-full'
+        }`}
       >
-        {open ? <X size={22} /> : <MessageCircle size={22} />}
-      </button>
-
-      {/* Drawer */}
-      {open && (
-        <div className="fixed bottom-32 right-5 w-80 h-[480px] bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl z-50 flex flex-col overflow-hidden">
-          <div className="flex items-center gap-2 p-3 border-b border-slate-700/50 bg-teal-600/10">
-            <Bot size={18} className="text-teal-400" />
-            <span className="text-sm font-semibold text-white">Pipeline Copilot</span>
-            <span className="ml-auto text-xs text-slate-500 italic">{role}</span>
-          </div>
-
-          <div className="flex-1 overflow-y-auto p-3 space-y-3 scrollbar-thin">
-            {messages.map(msg => (
-              <div key={msg.id} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                <div className={`max-w-[85%] rounded-xl px-3 py-2 text-sm leading-relaxed
-                  ${msg.role === 'user'
-                    ? 'bg-teal-600 text-white'
-                    : 'bg-slate-800 text-slate-200'
-                  }`}
-                >
-                  {msg.text}
-                  {msg.provider && (
-                    <span className="block text-xs mt-1 text-slate-500">via {msg.provider}</span>
-                  )}
-                </div>
-              </div>
-            ))}
-            {loading && (
-              <div className="flex justify-start">
-                <div className="bg-slate-800 rounded-xl px-3 py-2">
-                  <Loader2 size={16} className="text-teal-400 animate-spin" />
-                </div>
-              </div>
-            )}
-            <div ref={bottomRef} />
-          </div>
-
-          <div className="p-3 border-t border-slate-700/50">
-            <div className="flex gap-2">
-              <input
-                value={input}
-                onChange={e => setInput(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && send()}
-                placeholder="Ask about pipeline, leads, reps…"
-                className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-teal-500"
-              />
-              <button
-                onClick={send}
-                disabled={loading || !input.trim()}
-                className="p-2 bg-teal-600 rounded-lg text-white disabled:opacity-40 hover:bg-teal-500 transition-colors"
-              >
-                <Send size={16} />
-              </button>
+        <div className="flex items-center justify-between px-5 py-4 border-b border-hairline">
+          <div className="flex items-center gap-2.5">
+            <Sparkles size={16} className="text-pine" />
+            <div>
+              <h2 className="font-display text-base font-medium text-ink-primary">Ask Copilot</h2>
+              <p className="text-xs text-ink-muted">{role} context</p>
             </div>
           </div>
+          <button
+            onClick={onClose}
+            aria-label="Close Ask panel"
+            className="p-1.5 rounded-sm text-ink-muted hover:text-ink-primary hover:bg-subtle transition-colors"
+          >
+            <X size={18} />
+          </button>
         </div>
-      )}
+
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3 scrollbar-thin">
+          <div className="flex flex-wrap gap-1.5 pb-2 border-b border-hairline">
+            {quickPrompts.map(q => (
+              <button
+                key={q}
+                onClick={() => send(q)}
+                className="text-xs px-2.5 py-1 rounded-xs border border-hairline bg-canvas text-ink-secondary hover:border-strong hover:text-ink-primary transition-colors"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+
+          {messages.map(msg => (
+            <div key={msg.id} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              <div
+                className={`max-w-[88%] rounded-sm px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-line ${
+                  msg.role === 'user'
+                    ? 'bg-pine text-pine-fg'
+                    : 'bg-subtle text-ink-primary border border-hairline'
+                }`}
+              >
+                {msg.text}
+                {msg.provider && (
+                  <span className="block text-[11px] mt-1.5 text-ink-muted">Source: {msg.provider}</span>
+                )}
+              </div>
+            </div>
+          ))}
+          {loading && (
+            <div className="flex justify-start">
+              <div className="bg-subtle border border-hairline rounded-sm px-3.5 py-2.5">
+                <Loader2 size={15} className="text-pine animate-spin" />
+              </div>
+            </div>
+          )}
+          <div ref={bottomRef} />
+        </div>
+
+        <div className="p-4 border-t border-hairline bg-canvas/60">
+          <div className="flex gap-2">
+            <input
+              value={input}
+              onChange={e => setInput(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && send()}
+              placeholder="Ask about pipeline, stalled deals, reps…"
+              className="flex-1 bg-surface border border-strong rounded-xs px-3 py-2 text-sm text-ink-primary placeholder-ink-muted focus:outline-none focus:border-pine"
+            />
+            <button
+              onClick={() => send()}
+              disabled={loading || !input.trim()}
+              aria-label="Send question"
+              className="px-3 py-2 bg-pine hover:bg-pine-hover rounded-xs text-pine-fg disabled:opacity-40 transition-colors"
+            >
+              <Send size={15} />
+            </button>
+          </div>
+        </div>
+      </aside>
     </>
   )
 }

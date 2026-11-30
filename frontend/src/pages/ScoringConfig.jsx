@@ -1,27 +1,28 @@
 import React, { useEffect, useState } from 'react'
 import {
-  Settings, Sliders, Save, RotateCcw, RefreshCw, Loader2, CheckCircle, AlertTriangle, ShieldAlert, Cpu
+  Save, RotateCcw, RefreshCw, Loader2, CheckCircle2, AlertTriangle, ShieldAlert
 } from 'lucide-react'
 import { getScoringConfig, updateScoringConfig, getMLMetrics, retrainML } from '../api/client.js'
+import { StatusDot } from '../components/EditorialUI.jsx'
 import { useRBAC } from '../App.jsx'
 
 const SCORING_LABELS = {
-  ml_propensity: { label: 'ML Propensity Score', desc: 'Predicted conversion probability from scikit-learn model' },
-  deal_value_fit: { label: 'Deal Value Fit', desc: 'Estimated deal size in INR Lakhs vs segment benchmark' },
-  therapeutic_demand: { label: 'Therapeutic Demand', desc: 'Strategic priority of Oncology, Biologics, Diagnostics, etc.' },
-  decision_maker_authority: { label: 'Decision Maker Authority', desc: 'Seniority of contact (C-Suite / Medical Director / HOD)' },
-  engagement_urgency: { label: 'Engagement & Urgency', desc: 'Urgency signals, touchpoints & inquiry responsiveness' },
+  ml_propensity: { label: 'ML Propensity Score', desc: 'Predicted conversion likelihood from scikit-learn model' },
+  deal_value_fit: { label: 'Deal Value Fit', desc: 'Estimated deal value in INR Lakhs vs enterprise benchmark' },
+  therapeutic_demand: { label: 'Therapeutic Demand', desc: 'Strategic priority across Oncology, Biologics, Diagnostics' },
+  decision_maker_authority: { label: 'Decision Maker Authority', desc: 'Stakeholder seniority (C-Suite / Medical Director / HOD)' },
+  engagement_urgency: { label: 'Engagement & Urgency', desc: 'Urgency cues, touchpoints & inquiry velocity' },
   segment_fit: { label: 'Segment Fit', desc: 'Commercial fit across Hospitals, Labs, Pharmacies, Distributors' },
   compliance_readiness: { label: 'Compliance Readiness', desc: 'Opted-In consent & verified B2B contact details' },
 }
 
 const ASSIGNMENT_LABELS = {
-  territory_proximity: { label: 'Territory & Proximity', desc: 'Exact city or regional hub match' },
+  territory_proximity: { label: 'Territory & Proximity', desc: 'Exact city hub or regional alignment' },
   therapeutic_specialty: { label: 'Therapeutic Specialty', desc: 'Alignment with rep therapeutic focus' },
-  segment_expertise: { label: 'Segment Expertise', desc: 'Track record in Hospitals, Labs, or Chains' },
-  workload_headroom: { label: 'Workload Headroom', desc: 'Open capacity vs max lead threshold & availability' },
+  segment_expertise: { label: 'Segment Expertise', desc: 'Experience in Hospitals, Labs, or Chains' },
+  workload_headroom: { label: 'Workload Headroom', desc: 'Available capacity vs maximum threshold' },
   prior_relationship: { label: 'Prior Account Relationship', desc: 'Existing familiarity with organization' },
-  win_rate: { label: 'Historical Win Rate', desc: 'Past conversion performance' },
+  win_rate: { label: 'Historical Win Rate', desc: 'Past conversion benchmark' },
 }
 
 const DEFAULT_SCORING = {
@@ -49,22 +50,18 @@ function WeightSection({ title, subtitle, weights, labels, disabled, onChange, o
   const isBalanced = Math.abs(total - 1.0) <= 0.02
 
   return (
-    <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-5 space-y-4">
-      <div className="flex items-start justify-between gap-3 flex-wrap">
+    <section className="bg-surface border border-hairline rounded-md p-6 space-y-5">
+      <div className="flex items-start justify-between gap-3 flex-wrap pb-4 border-b border-hairline">
         <div>
-          <h2 className="text-base font-semibold text-white flex items-center gap-2">
-            <Sliders size={16} className="text-teal-400" /> {title}
-          </h2>
-          <p className="text-xs text-slate-400 mt-0.5">{subtitle}</p>
+          <h2 className="font-display text-lg text-ink-primary">{title}</h2>
+          <p className="text-xs text-ink-muted mt-0.5">{subtitle}</p>
         </div>
-        <div className="flex items-center gap-2">
-          <span className={`text-xs px-2.5 py-1 rounded-full font-semibold ${isBalanced ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400'}`}>
-            Sum: {totalPct}%
-          </span>
+        <div className="flex items-center gap-2.5 tabular-nums-data">
+          <StatusDot tone={isBalanced ? 'sage' : 'amber'} label={`Sum ${totalPct}%`} />
           {!disabled && !isBalanced && (
             <button
               onClick={onNormalize}
-              className="text-xs px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-teal-300 transition-colors"
+              className="text-xs px-2.5 py-1 rounded-xs bg-canvas border border-hairline hover:border-pine text-pine font-medium"
             >
               Normalize to 100%
             </button>
@@ -72,16 +69,18 @@ function WeightSection({ title, subtitle, weights, labels, disabled, onChange, o
         </div>
       </div>
 
-      <div className="space-y-3">
+      <div className="divide-y divide-hairline">
         {Object.entries(weights).map(([key, val]) => {
           const meta = labels[key] || { label: key.replace(/_/g, ' '), desc: '' }
           return (
-            <div key={key} className="bg-slate-900/50 border border-slate-700/40 rounded-lg p-3">
-              <div className="flex items-center justify-between text-sm mb-1">
-                <span className="font-medium text-slate-200">{meta.label}</span>
-                <span className="text-teal-400 font-bold">{Math.round(Number(val) * 100)}%</span>
+            <div key={key} className="py-3.5 first:pt-0 last:pb-0">
+              <div className="flex items-center justify-between text-sm mb-0.5">
+                <span className="font-medium text-ink-primary">{meta.label}</span>
+                <span className="text-pine font-semibold tabular-nums-data">
+                  {Math.round(Number(val) * 100)}%
+                </span>
               </div>
-              {meta.desc && <p className="text-xs text-slate-500 mb-2">{meta.desc}</p>}
+              {meta.desc && <p className="text-xs text-ink-muted mb-2">{meta.desc}</p>}
               <input
                 type="range"
                 min="0"
@@ -90,13 +89,13 @@ function WeightSection({ title, subtitle, weights, labels, disabled, onChange, o
                 disabled={disabled}
                 value={val}
                 onChange={e => onChange(key, parseFloat(e.target.value))}
-                className="w-full accent-teal-500 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                className="w-full accent-pine disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
               />
             </div>
           )
         })}
       </div>
-    </div>
+    </section>
   )
 }
 
@@ -156,7 +155,7 @@ export default function ScoringConfig() {
         duplicate_threshold: parseInt(dupThreshold, 10),
       })
       setFeedback({
-        success: `Configuration saved! Rescored ${res.data.rescored_leads} active leads across the pipeline.`,
+        success: `Configuration saved and rescored ${res.data.rescored_leads} active leads across the pipeline.`,
       })
       setUpdatedAt(new Date().toISOString())
     } catch (e) {
@@ -197,51 +196,51 @@ export default function ScoringConfig() {
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
-        <Loader2 className="animate-spin text-teal-400" size={36} />
+        <Loader2 className="animate-spin text-pine" size={28} />
       </div>
     )
   }
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-3">
+    <div className="max-w-5xl mx-auto space-y-8">
+      <header className="fade-up flex items-end justify-between flex-wrap gap-3 pb-5 border-b border-hairline">
         <div>
-          <h1 className="text-2xl font-bold text-white flex items-center gap-2">
-            <Settings size={24} className="text-teal-400" /> Scoring &amp; Assignment Configuration
-          </h1>
-          <p className="text-sm text-slate-400">
-            Tune live Explainable AI qualification weights, 6-factor rep matching weights &amp; deduplication sensitivity
+          <p className="text-xs uppercase tracking-wider text-ink-muted mb-1">Model Governance</p>
+          <h1 className="font-display text-3xl text-ink-primary">Scoring &amp; Assignment Configuration</h1>
+          <p className="text-sm text-ink-secondary mt-1">
+            Adjust 7-factor qualification weights, 6-factor rep matching weights &amp; deduplication sensitivity.
           </p>
         </div>
         {updatedAt && (
-          <span className="text-xs text-slate-500">Last updated: {new Date(updatedAt).toLocaleString()}</span>
+          <span className="text-xs text-ink-muted tabular-nums-data">
+            Updated {new Date(updatedAt).toLocaleString()}
+          </span>
         )}
-      </div>
+      </header>
 
       {!isManager && (
-        <div className="flex items-center gap-3 p-4 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-300 text-sm">
-          <ShieldAlert size={18} className="flex-shrink-0" />
+        <div className="flex items-center gap-3 p-4 bg-clay-soft border border-clay/30 rounded-sm text-status-brick text-sm">
+          <ShieldAlert size={17} className="flex-shrink-0" />
           <div>
-            <strong>RBAC Permission Restricted:</strong> You are viewing as <strong>{role}</strong>. Weight tuning, lead rescoring, and ML model retraining are restricted to <strong>Sales Manager</strong>.
+            <strong>RBAC Restricted:</strong> Viewing as <strong>{role}</strong>. Weight tuning and model retraining require <strong>Sales Manager</strong> access.
           </div>
         </div>
       )}
 
       {feedback?.error && (
-        <div className="flex items-center gap-2 p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 text-sm">
+        <div className="flex items-center gap-2 p-3.5 bg-clay-soft border border-clay/30 rounded-sm text-status-brick text-sm">
           <AlertTriangle size={16} /> {feedback.error}
         </div>
       )}
       {feedback?.success && (
-        <div className="flex items-center gap-2 p-3 bg-teal-500/10 border border-teal-500/30 rounded-lg text-teal-400 text-sm">
-          <CheckCircle size={16} /> {feedback.success}
+        <div className="flex items-center gap-2 p-3.5 bg-pine-soft border border-pine/30 rounded-sm text-pine text-sm">
+          <CheckCircle2 size={16} /> {feedback.success}
         </div>
       )}
 
-      {/* Sliders Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="fade-up stagger-1 grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
         <WeightSection
-          title="7-Parameter Lead Qualification Weights"
+          title="7-Parameter Qualification Weights"
           subtitle="Controls how AI conversion scores (0–100) are weighted"
           weights={scoringWeights}
           labels={SCORING_LABELS}
@@ -252,8 +251,8 @@ export default function ScoringConfig() {
 
         <div className="space-y-6">
           <WeightSection
-            title="6-Factor Smart Rep Assignment Weights"
-            subtitle="Controls Top-3 Sales Rep matching and workload balancing"
+            title="6-Factor Smart Rep Weights"
+            subtitle="Controls Top-3 matching & workload balancing"
             weights={assignmentWeights}
             labels={ASSIGNMENT_LABELS}
             disabled={!isManager}
@@ -261,14 +260,13 @@ export default function ScoringConfig() {
             onNormalize={() => setAssignmentWeights(normalizeMap(assignmentWeights))}
           />
 
-          {/* Duplicate Threshold */}
-          <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-5 space-y-3">
+          <div className="bg-surface border border-hairline rounded-md p-6 space-y-3">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-sm font-semibold text-white">Fuzzy Deduplication Threshold</h2>
-                <p className="text-xs text-slate-400">Minimum RapidFuzz similarity % required to flag duplicate leads</p>
+                <h2 className="font-display text-base text-ink-primary">Fuzzy Deduplication Threshold</h2>
+                <p className="text-xs text-ink-muted">Minimum RapidFuzz similarity % before flagging duplicate leads</p>
               </div>
-              <span className="text-lg font-bold text-teal-400">{dupThreshold}%</span>
+              <span className="font-display text-xl text-pine tabular-nums-data">{dupThreshold}%</span>
             </div>
             <input
               type="range"
@@ -278,53 +276,51 @@ export default function ScoringConfig() {
               disabled={!isManager}
               value={dupThreshold}
               onChange={e => setDupThreshold(parseInt(e.target.value, 10))}
-              className="w-full accent-teal-500 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+              className="w-full accent-pine disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed"
             />
           </div>
         </div>
       </div>
 
-      {/* Action Buttons */}
       <div className="flex flex-wrap items-center gap-3">
         <button
           onClick={handleSave}
           disabled={!isManager || saving}
-          className="flex items-center gap-2 px-5 py-3 bg-teal-600 hover:bg-teal-500 text-white rounded-xl font-semibold text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+          className="inline-flex items-center gap-2 px-5 py-2.5 bg-pine hover:bg-pine-hover text-pine-fg rounded-sm font-medium text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
         >
-          {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+          {saving ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
           {saving ? 'Saving & Rescoring…' : 'Save Weights & Recalculate All Leads'}
         </button>
 
         <button
           onClick={handleReset}
           disabled={!isManager}
-          className="flex items-center gap-2 px-4 py-3 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 rounded-xl text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+          className="inline-flex items-center gap-2 px-4 py-2.5 bg-surface hover:bg-subtle border border-hairline hover:border-strong text-ink-secondary rounded-sm text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
         >
-          <RotateCcw size={16} /> Reset Defaults
+          <RotateCcw size={14} /> Reset Defaults
         </button>
       </div>
 
-      {/* ML Engine Diagnostics */}
       {mlMetrics && (
-        <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-5 space-y-4">
+        <section className="fade-up stagger-2 border-t border-hairline pt-6 space-y-4">
           <div className="flex items-center justify-between flex-wrap gap-3">
             <div>
-              <h2 className="text-base font-semibold text-white flex items-center gap-2">
-                <Cpu size={18} className="text-teal-400" /> Scikit-Learn Conversion Model Telemetry
-              </h2>
-              <p className="text-xs text-slate-400">{mlMetrics.model_type} · {mlMetrics.total_samples} historical records</p>
+              <h2 className="font-display text-lg text-ink-primary">Scikit-Learn Conversion Model Telemetry</h2>
+              <p className="text-xs text-ink-muted tabular-nums-data">
+                {mlMetrics.model_type} · {mlMetrics.training_samples} train / {mlMetrics.test_samples} test ({mlMetrics.total_samples} total rows)
+              </p>
             </div>
             <button
               onClick={handleRetrain}
               disabled={!isManager || retraining}
-              className="flex items-center gap-2 px-3.5 py-2 bg-slate-700 hover:bg-slate-600 text-teal-300 border border-teal-600/30 rounded-lg text-xs font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-2 px-3.5 py-2 bg-surface hover:bg-subtle text-pine border border-hairline hover:border-pine rounded-sm text-xs font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
-              {retraining ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+              {retraining ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
               {retraining ? 'Retraining…' : 'Retrain ML Model'}
             </button>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="bg-surface border border-hairline rounded-md grid grid-cols-2 sm:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-hairline tabular-nums-data">
             {[
               ['Accuracy', `${(mlMetrics.accuracy * 100).toFixed(1)}%`],
               ['ROC-AUC', mlMetrics.roc_auc?.toFixed(3)],
@@ -332,13 +328,13 @@ export default function ScoringConfig() {
               ['Recall', mlMetrics.recall?.toFixed(3)],
               ['F1 Score', mlMetrics.f1?.toFixed(3)],
             ].map(([label, val]) => (
-              <div key={label} className="bg-slate-900/50 rounded-lg p-3 text-center border border-slate-700/40">
-                <p className="text-xs text-slate-400">{label}</p>
-                <p className="text-base font-bold text-white mt-0.5">{val}</p>
+              <div key={label} className="p-4 text-center">
+                <p className="text-xs text-ink-muted">{label}</p>
+                <p className="font-display text-xl text-ink-primary mt-1">{val}</p>
               </div>
             ))}
           </div>
-        </div>
+        </section>
       )}
     </div>
   )

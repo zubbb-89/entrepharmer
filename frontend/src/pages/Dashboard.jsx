@@ -1,52 +1,48 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { RefreshCw, Loader2, ChevronLeft, ChevronRight, ArrowUpRight } from 'lucide-react'
 import {
-  BarChart2, TrendingUp, AlertTriangle, Users, Target, CheckCircle, RefreshCw, Loader2
-} from 'lucide-react'
-import {
-  BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell,
-  PieChart, Pie, Legend, FunnelChart, Funnel, LabelList,
-  RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar,
-  LineChart, Line
+  BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, LabelList, CartesianGrid
 } from 'recharts'
 import { getAnalytics, getMLMetrics, getLeads } from '../api/client.js'
 import { useRBAC } from '../App.jsx'
+import {
+  HandUnderline, EmptyStateIllustration, StatusDot, useCountUp
+} from '../components/EditorialUI.jsx'
 
-const KPI = ({ label, value, sub, icon: Icon, color }) => (
-  <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-4 flex items-start gap-3">
-    <div className={`p-2 rounded-lg ${color}`}>
-      <Icon size={18} className="text-white" />
-    </div>
-    <div className="min-w-0">
-      <p className="text-xs text-slate-400">{label}</p>
-      <p className="text-xl font-bold text-white truncate">{value}</p>
-      {sub && <p className="text-xs text-slate-500 mt-0.5">{sub}</p>}
-    </div>
-  </div>
-)
-
-const STAGE_COLORS = {
-  'New': '#64748b', 'Qualified': '#3B82F6', 'Proposal': '#8B5CF6',
-  'Negotiation': '#F59E0B', 'Closed Won': '#10B981', 'Closed Lost': '#EF4444'
+function CountNumber({ value, prefix = '', suffix = '', decimals = 0 }) {
+  const animated = useCountUp(value)
+  const formatted = decimals > 0
+    ? animated.toLocaleString('en-IN', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
+    : Math.round(animated).toLocaleString('en-IN')
+  return <span className="tabular-nums-data">{prefix}{formatted}{suffix}</span>
 }
-const SRC_COLORS = ['#0D9488', '#14B8A6', '#3B82F6', '#8B5CF6', '#F59E0B', '#EC4899']
 
 export default function Dashboard() {
   const { role, repId } = useRBAC()
   const [analytics, setAnalytics] = useState(null)
   const [mlMetrics, setMlMetrics] = useState(null)
+  const [hotLeads, setHotLeads] = useState([])
   const [loading, setLoading] = useState(true)
   const [checkingStalled, setCheckingStalled] = useState(false)
-  const [stalledCount, setStalledCount] = useState(null)
+  const [stalledNotice, setStalledNotice] = useState(null)
   const navigate = useNavigate()
+
+  const carouselRef = useRef(null)
+  const dragState = useRef({ active: false, startX: 0, scrollLeft: 0, moved: false })
 
   const load = async () => {
     setLoading(true)
     try {
-      const params = role === 'Sales Representative' && repId ? { rep_id: repId } : {}
-      const [aRes, mlRes] = await Promise.all([getAnalytics(params), getMLMetrics()])
+      const baseParams = role === 'Sales Representative' && repId ? { rep_id: repId } : {}
+      const [aRes, mlRes, hotRes] = await Promise.all([
+        getAnalytics(baseParams),
+        getMLMetrics(),
+        getLeads({ ...baseParams, priority_tier: 'Hot' }),
+      ])
       setAnalytics(aRes.data)
       setMlMetrics(mlRes.data)
+      setHotLeads((hotRes.data || []).filter(l => !['Closed Won', 'Closed Lost'].includes(l.stage)).slice(0, 10))
     } catch (e) {
       console.error(e)
     } finally {
@@ -61,16 +57,45 @@ export default function Dashboard() {
     try {
       const params = { stalled_only: true, ...(role === 'Sales Representative' && repId ? { rep_id: repId } : {}) }
       const res = await getLeads(params)
-      setStalledCount(res.data.length)
-    } catch (e) { console.error(e) }
-    finally { setCheckingStalled(false) }
+      setStalledNotice(res.data.length)
+    } catch (e) {
+      console.error(e)
+    } finally {
+      setCheckingStalled(false)
+    }
   }
 
-  if (loading) return (
-    <div className="flex items-center justify-center h-64">
-      <Loader2 className="animate-spin text-teal-400" size={36} />
-    </div>
-  )
+  const scrollHot = (dir) => {
+    if (!carouselRef.current) return
+    carouselRef.current.scrollBy({ left: dir * 320, behavior: 'smooth' })
+  }
+
+  const onDragStart = (e) => {
+    if (!carouselRef.current) return
+    dragState.current = {
+      active: true,
+      startX: e.pageX - carouselRef.current.offsetLeft,
+      scrollLeft: carouselRef.current.scrollLeft,
+      moved: false,
+    }
+  }
+  const onDragMove = (e) => {
+    if (!dragState.current.active || !carouselRef.current) return
+    const x = e.pageX - carouselRef.current.offsetLeft
+    if (Math.abs(x - dragState.current.startX) > 6) dragState.current.moved = true
+    carouselRef.current.scrollLeft = dragState.current.scrollLeft - (x - dragState.current.startX)
+  }
+  const onDragEnd = () => {
+    dragState.current.active = false
+  }
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <Loader2 className="animate-spin text-pine" size={28} />
+      </div>
+    )
+  }
 
   const kpis = analytics?.kpis || {}
   const funnel = analytics?.funnel || []
@@ -84,105 +109,307 @@ export default function Dashboard() {
     .reduce((s, f) => s + (f.count || 0), 0)
   const qualifiedRate = kpis.total_leads > 0 ? Math.round((qualifiedCount / kpis.total_leads) * 100) : 0
 
+  const tooltipStyle = {
+    backgroundColor: 'var(--bg-surface)',
+    border: '1px solid var(--border-hairline)',
+    borderRadius: '6px',
+    color: 'var(--text-primary)',
+    fontSize: '12px',
+    boxShadow: 'var(--shadow-soft)',
+  }
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+    <div className="space-y-10">
+      {/* Editorial Header */}
+      <header className="fade-up flex items-end justify-between flex-wrap gap-4 pb-6 border-b border-hairline">
         <div>
-          <h1 className="text-2xl font-bold text-white">Executive Dashboard</h1>
-          <p className="text-sm text-slate-400">Life Sciences &amp; Pharma Pipeline Overview · {role}</p>
+          <p className="text-xs uppercase tracking-wider text-ink-muted mb-1">
+            Commercial Intelligence · {role}
+          </p>
+          <h1 className="font-display text-3xl md:text-4xl font-normal text-ink-primary">
+            Pipeline Overview
+          </h1>
+          <HandUnderline className="mt-1" />
+          <p className="text-sm text-ink-secondary mt-2">
+            A calm read on open B2B hospital, lab &amp; distributor demand across territories.
+          </p>
         </div>
-        <button onClick={load} className="flex items-center gap-2 px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm text-slate-300 hover:border-teal-600 transition-colors">
-          <RefreshCw size={14} />
-          Refresh
+        <button
+          onClick={load}
+          className="inline-flex items-center gap-2 px-3.5 py-2 bg-surface border border-hairline hover:border-strong rounded-sm text-xs font-medium text-ink-primary transition-colors"
+        >
+          <RefreshCw size={13} /> Refresh figures
         </button>
-      </div>
+      </header>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-        <KPI label="Total Leads" value={kpis.total_leads || 0} sub={`${kpis.hot_leads || 0} Hot priority`} icon={Target} color="bg-teal-600" />
-        <KPI label="Qualified Rate" value={`${qualifiedRate}%`} sub={`${qualifiedCount} active/won`} icon={CheckCircle} color="bg-emerald-600" />
-        <KPI label="Pipeline Value" value={`₹${(kpis.pipeline_value_lakhs || 0).toLocaleString()}L`} sub="Expected INR value" icon={TrendingUp} color="bg-blue-600" />
-        <KPI label="Conversion Forecast" value={`₹${(kpis.weighted_pipeline_lakhs || 0).toLocaleString()}L`} sub={`${kpis.conversion_rate || 0}% win rate`} icon={BarChart2} color="bg-purple-600" />
-        <KPI label="Avg Assignment" value="< 2.4s" sub="6-factor AI match" icon={Users} color="bg-cyan-600" />
-        <KPI label="Stalled Deals" value={kpis.stalled_deals_count || 0} sub="10+ days in stage" icon={AlertTriangle} color="bg-amber-600" />
-      </div>
-
-      {/* ML Model Badge */}
-      {mlMetrics && (
-        <div className="bg-slate-800/60 border border-teal-600/30 rounded-xl p-4 flex flex-wrap items-center gap-4">
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-teal-400 animate-pulse" />
-            <span className="text-sm font-semibold text-teal-400">ML Model Active</span>
-            <span className="text-xs text-slate-500">· {mlMetrics.model_type}</span>
-          </div>
-          {[
-            ['Accuracy', `${(mlMetrics.accuracy * 100).toFixed(1)}%`],
-            ['ROC-AUC', mlMetrics.roc_auc?.toFixed(3)],
-            ['F1', mlMetrics.f1?.toFixed(3)],
-            ['Holdout Split', `${mlMetrics.training_samples} train / ${mlMetrics.test_samples} test`],
-          ].map(([k, v]) => (
-            <div key={k} className="text-center">
-              <p className="text-xs text-slate-400">{k}</p>
-              <p className="text-sm font-bold text-white">{v}</p>
+      {/* Asymmetric Editorial KPI Strip */}
+      <section className="fade-up stagger-1 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        {/* Hero Value Sheet */}
+        <div className="lg:col-span-5 bg-surface border border-hairline rounded-md p-6 flex flex-col justify-between">
+          <div className="grid grid-cols-2 gap-6 divide-x divide-hairline">
+            <div>
+              <p className="text-xs text-ink-muted uppercase tracking-wider">Expected Pipeline</p>
+              <p className="font-display text-3xl md:text-4xl text-ink-primary mt-2">
+                <CountNumber value={kpis.pipeline_value_lakhs || 0} prefix="₹" suffix="L" />
+              </p>
+              <p className="text-xs text-ink-secondary mt-1.5">Total active &amp; closed book</p>
             </div>
-          ))}
-          <div className="ml-auto text-xs text-slate-500 italic">Trained on {mlMetrics.total_samples} synthetic pharma leads</div>
-        </div>
-      )}
+            <div className="pl-6">
+              <p className="text-xs text-ink-muted uppercase tracking-wider">Weighted Forecast</p>
+              <p className="font-display text-3xl md:text-4xl text-pine mt-2">
+                <CountNumber value={kpis.weighted_pipeline_lakhs || 0} prefix="₹" suffix="L" decimals={1} />
+              </p>
+              <p className="text-xs text-ink-secondary mt-1.5 tabular-nums-data">
+                {kpis.conversion_rate || 0}% historical win rate
+              </p>
+            </div>
+          </div>
 
-      {/* Charts Row 1 */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Funnel */}
-        <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-5">
-          <h2 className="text-sm font-semibold text-slate-300 mb-4">Lead Funnel by Stage</h2>
-          <ResponsiveContainer width="100%" height={220}>
-            <BarChart data={funnel}>
-              <XAxis dataKey="stage" tick={{ fontSize: 11, fill: '#94a3b8' }} />
-              <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} />
-              <Tooltip contentStyle={{ background: '#1E293B', border: '1px solid #334155', borderRadius: 8 }} />
-              <Bar dataKey="count" radius={[4, 4, 0, 0]}>
-                {funnel.map((entry, i) => (
-                  <Cell key={i} fill={STAGE_COLORS[entry.stage] || '#64748b'} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
+          {mlMetrics && (
+            <div className="mt-6 pt-4 border-t border-hairline flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-ink-secondary tabular-nums-data">
+              <StatusDot tone="sage" label="Calibration Model Ready" />
+              <span>Accuracy {(mlMetrics.accuracy * 100).toFixed(1)}%</span>
+              <span>ROC-AUC {mlMetrics.roc_auc?.toFixed(3)}</span>
+              <span>F1 {mlMetrics.f1?.toFixed(3)}</span>
+              <span className="text-ink-muted">
+                {mlMetrics.training_samples} train / {mlMetrics.test_samples} test
+              </span>
+            </div>
+          )}
         </div>
 
-        {/* Territory Performance */}
-        <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-5">
-          <h2 className="text-sm font-semibold text-slate-300 mb-4">Territory Performance (₹L)</h2>
-          <ResponsiveContainer width="100%" height={220}>
-            <BarChart data={territories.slice(0, 8)} layout="vertical">
-              <XAxis type="number" tick={{ fontSize: 10, fill: '#94a3b8' }} />
-              <YAxis type="category" dataKey="territory" width={80} tick={{ fontSize: 10, fill: '#94a3b8' }} />
-              <Tooltip contentStyle={{ background: '#1E293B', border: '1px solid #334155', borderRadius: 8 }}
-                formatter={(v) => [`₹${v}L`, 'Pipeline Value']} />
-              <Bar dataKey="value_lakhs" fill="#0D9488" radius={[0, 4, 4, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
+        {/* Hairline-divided Secondary Metrics */}
+        <div className="lg:col-span-7 bg-surface border border-hairline rounded-md grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-hairline">
+          <div className="p-5 flex flex-col justify-between">
+            <p className="text-xs text-ink-muted">Total Leads</p>
+            <div>
+              <p className="font-display text-3xl text-ink-primary mt-2">
+                <CountNumber value={kpis.total_leads || 0} />
+              </p>
+              <p className="text-xs text-ink-secondary mt-1 tabular-nums-data">
+                {kpis.hot_leads || 0} high priority
+              </p>
+            </div>
+          </div>
+          <div className="p-5 flex flex-col justify-between">
+            <p className="text-xs text-ink-muted">Qualified Rate</p>
+            <div>
+              <p className="font-display text-3xl text-ink-primary mt-2">
+                <CountNumber value={qualifiedRate} suffix="%" />
+              </p>
+              <p className="text-xs text-ink-secondary mt-1 tabular-nums-data">
+                {qualifiedCount} active or won
+              </p>
+            </div>
+          </div>
+          <div className="p-5 flex flex-col justify-between">
+            <p className="text-xs text-ink-muted">Avg Assignment</p>
+            <div>
+              <p className="font-display text-3xl text-ink-primary mt-2">&lt; 2.4s</p>
+              <p className="text-xs text-ink-secondary mt-1">6-factor AI routing</p>
+            </div>
+          </div>
+          <div className="p-5 flex flex-col justify-between">
+            <p className="text-xs text-ink-muted">Stalled &ge; 10d</p>
+            <div>
+              <p className={`font-display text-3xl mt-2 ${(kpis.stalled_deals_count || 0) > 0 ? 'text-clay' : 'text-ink-primary'}`}>
+                <CountNumber value={kpis.stalled_deals_count || 0} />
+              </p>
+              <p className="text-xs text-ink-secondary mt-1">
+                {(kpis.stalled_deals_count || 0) > 0 ? 'Need follow-up' : 'All moving smoothly'}
+              </p>
+            </div>
+          </div>
         </div>
-      </div>
+      </section>
 
-      {/* Charts Row 2 */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Rep Workload */}
-        <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-5">
-          <h2 className="text-sm font-semibold text-slate-300 mb-4">Rep Workload vs Capacity</h2>
-          <div className="space-y-3 max-h-56 overflow-y-auto scrollbar-thin">
+      {/* Carousel #1: Hot leads to follow up today */}
+      <section className="fade-up stagger-2 space-y-4">
+        <div className="flex items-end justify-between gap-4">
+          <div>
+            <h2 className="font-display text-xl text-ink-primary">Hot leads to follow up today</h2>
+            <p className="text-xs text-ink-muted mt-0.5">
+              Active accounts scoring 75+ sorted by conversion propensity.
+            </p>
+          </div>
+          {hotLeads.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => scrollHot(-1)}
+                aria-label="Previous hot leads"
+                className="p-1.5 rounded-sm border border-hairline bg-surface text-ink-secondary hover:text-ink-primary hover:border-strong transition-colors"
+              >
+                <ChevronLeft size={16} />
+              </button>
+              <button
+                onClick={() => scrollHot(1)}
+                aria-label="Next hot leads"
+                className="p-1.5 rounded-sm border border-hairline bg-surface text-ink-secondary hover:text-ink-primary hover:border-strong transition-colors"
+              >
+                <ChevronRight size={16} />
+              </button>
+            </div>
+          )}
+        </div>
+
+        {hotLeads.length === 0 ? (
+          <div className="bg-surface border border-hairline rounded-md">
+            <EmptyStateIllustration
+              title="No urgent hot leads in this view"
+              subtitle="Capture a new inquiry or adjust territory filters to review open demand."
+            />
+          </div>
+        ) : (
+          <div
+            ref={carouselRef}
+            tabIndex={0}
+            aria-label="Hot leads carousel"
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowRight') scrollHot(1)
+              if (e.key === 'ArrowLeft') scrollHot(-1)
+            }}
+            onMouseDown={onDragStart}
+            onMouseMove={onDragMove}
+            onMouseUp={onDragEnd}
+            onMouseLeave={onDragEnd}
+            className="scroll-snap-row flex gap-4 overflow-x-auto pb-3 cursor-grab active:cursor-grabbing select-none"
+          >
+            {hotLeads.map((lead) => (
+              <button
+                key={lead.id}
+                type="button"
+                onClick={() => {
+                  if (!dragState.current.moved) navigate(`/leads/${lead.id}`)
+                }}
+                className="scroll-snap-item hover-lift text-left flex-shrink-0 w-[278px] sm:w-[300px] bg-surface border border-hairline hover:border-strong rounded-md p-5 flex flex-col justify-between gap-4"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2.5">
+                    <StatusDot tone="brick" label={`Score ${Math.round(lead.conversion_score)}`} />
+                    <span className="text-xs font-medium text-pine tabular-nums-data">
+                      ₹{lead.estimated_value_lakhs}L
+                    </span>
+                  </div>
+                  <p className="font-display text-base text-ink-primary leading-snug line-clamp-2">
+                    {lead.organization_name}
+                  </p>
+                  <p className="text-xs text-ink-secondary mt-1 truncate">
+                    {lead.contact_name} · {lead.contact_role}
+                  </p>
+                </div>
+
+                <div className="pt-3 border-t border-hairline flex items-center justify-between text-xs text-ink-muted">
+                  <span>{lead.territory} · {lead.therapeutic_area}</span>
+                  <span className="inline-flex items-center gap-0.5 text-pine font-medium">
+                    Open <ArrowUpRight size={12} />
+                  </span>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Editorial Visualizations (Asymmetric, 1–2 hues + clay alert, direct labels, no legends) */}
+      <section className="fade-up stagger-3 grid grid-cols-1 lg:grid-cols-12 gap-8">
+        {/* Funnel (7 cols) */}
+        <div className="lg:col-span-7 border-t border-hairline pt-5">
+          <div className="flex items-baseline justify-between mb-4">
+            <h2 className="font-display text-lg text-ink-primary">Lead funnel by stage</h2>
+            <span className="text-xs text-ink-muted">Count across pipeline stages</span>
+          </div>
+          <div className="bg-surface border border-hairline rounded-md p-5">
+            <ResponsiveContainer width="100%" height={235}>
+              <BarChart data={funnel} margin={{ top: 20, right: 8, left: -16, bottom: 4 }}>
+                <CartesianGrid stroke="var(--chart-grid)" vertical={false} strokeDasharray="2 4" />
+                <XAxis
+                  dataKey="stage"
+                  axisLine={{ stroke: 'var(--border-hairline)' }}
+                  tickLine={false}
+                  tick={{ fontSize: 11, fill: 'var(--text-secondary)' }}
+                />
+                <YAxis
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fontSize: 11, fill: 'var(--text-muted)' }}
+                />
+                <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'var(--bg-subtle)', opacity: 0.5 }} />
+                <Bar dataKey="count" radius={[4, 4, 0, 0]} maxBarSize={44}>
+                  <LabelList dataKey="count" position="top" style={{ fill: 'var(--text-secondary)', fontSize: 11, fontWeight: 500 }} />
+                  {funnel.map((entry, i) => (
+                    <Cell
+                      key={i}
+                      fill={entry.stage === 'Closed Lost' ? 'var(--chart-alert)' : 'var(--chart-primary)'}
+                      fillOpacity={entry.stage === 'Closed Won' ? 1 : 0.85}
+                    />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        {/* Territory Value (5 cols) */}
+        <div className="lg:col-span-5 border-t border-hairline pt-5">
+          <div className="flex items-baseline justify-between mb-4">
+            <h2 className="font-display text-lg text-ink-primary">Territory demand</h2>
+            <span className="text-xs text-ink-muted">₹ Lakhs by hub</span>
+          </div>
+          <div className="bg-surface border border-hairline rounded-md p-5">
+            <ResponsiveContainer width="100%" height={235}>
+              <BarChart data={territories.slice(0, 7)} layout="vertical" margin={{ top: 4, right: 38, left: 6, bottom: 4 }}>
+                <XAxis type="number" hide />
+                <YAxis
+                  type="category"
+                  dataKey="territory"
+                  width={78}
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fontSize: 11, fill: 'var(--text-secondary)' }}
+                />
+                <Tooltip
+                  contentStyle={tooltipStyle}
+                  formatter={(v) => [`₹${v}L`, 'Pipeline']}
+                  cursor={{ fill: 'var(--bg-subtle)', opacity: 0.5 }}
+                />
+                <Bar dataKey="value_lakhs" fill="var(--chart-secondary)" radius={[0, 4, 4, 0]} barSize={16}>
+                  <LabelList
+                    dataKey="value_lakhs"
+                    position="right"
+                    formatter={(v) => `₹${v}L`}
+                    style={{ fill: 'var(--text-secondary)', fontSize: 11 }}
+                  />
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </section>
+
+      <section className="fade-up stagger-4 grid grid-cols-1 lg:grid-cols-12 gap-8">
+        {/* Rep Workload vs Capacity (5 cols) */}
+        <div className="lg:col-span-5 border-t border-hairline pt-5">
+          <div className="flex items-baseline justify-between mb-4">
+            <h2 className="font-display text-lg text-ink-primary">Rep workload vs capacity</h2>
+            <span className="text-xs text-ink-muted">Active / max load</span>
+          </div>
+          <div className="bg-surface border border-hairline rounded-md p-5 space-y-3.5 max-h-[268px] overflow-y-auto scrollbar-thin">
             {repWorkload.map(r => {
               const pct = r.utilization_pct
-              const color = pct >= 90 ? 'bg-red-500' : pct >= 70 ? 'bg-amber-500' : 'bg-teal-500'
+              const overloaded = pct >= 85
               return (
                 <div key={r.id}>
-                  <div className="flex justify-between text-xs mb-1">
-                    <span className="text-slate-300">{r.name}</span>
-                    <span className={pct >= 90 ? 'text-red-400' : 'text-slate-400'}>
+                  <div className="flex justify-between text-xs mb-1.5">
+                    <span className="text-ink-primary font-medium">{r.name}</span>
+                    <span className={`tabular-nums-data ${overloaded ? 'text-clay font-medium' : 'text-ink-muted'}`}>
                       {r.active_leads}/{r.max_capacity} · {pct}%
                     </span>
                   </div>
-                  <div className="h-2 bg-slate-700 rounded-full overflow-hidden">
-                    <div className={`h-full rounded-full transition-all ${color}`} style={{ width: `${Math.min(100, pct)}%` }} />
+                  <div className="h-1.5 bg-subtle rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full bar-grow ${overloaded ? 'bg-clay' : 'bg-pine'}`}
+                      style={{ width: `${Math.min(100, pct)}%` }}
+                    />
                   </div>
                 </div>
               )
@@ -190,73 +417,112 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Source Effectiveness */}
-        <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-5">
-          <h2 className="text-sm font-semibold text-slate-300 mb-4">Lead Source Effectiveness</h2>
-          <ResponsiveContainer width="100%" height={220}>
-            <BarChart data={sources}>
-              <XAxis dataKey="source_channel" tick={{ fontSize: 10, fill: '#94a3b8' }} />
-              <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} />
-              <Tooltip contentStyle={{ background: '#1E293B', border: '1px solid #334155', borderRadius: 8 }} />
-              <Bar dataKey="avg_score" name="Avg Score" radius={[4, 4, 0, 0]}>
-                {sources.map((_, i) => <Cell key={i} fill={SRC_COLORS[i % SRC_COLORS.length]} />)}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
+        {/* Source Effectiveness (7 cols) */}
+        <div className="lg:col-span-7 border-t border-hairline pt-5">
+          <div className="flex items-baseline justify-between mb-4">
+            <h2 className="font-display text-lg text-ink-primary">Channel quality</h2>
+            <span className="text-xs text-ink-muted">Average AI conversion score by source</span>
+          </div>
+          <div className="bg-surface border border-hairline rounded-md p-5">
+            <ResponsiveContainer width="100%" height={235}>
+              <BarChart data={sources} margin={{ top: 20, right: 8, left: -16, bottom: 4 }}>
+                <CartesianGrid stroke="var(--chart-grid)" vertical={false} strokeDasharray="2 4" />
+                <XAxis
+                  dataKey="source_channel"
+                  axisLine={{ stroke: 'var(--border-hairline)' }}
+                  tickLine={false}
+                  tick={{ fontSize: 11, fill: 'var(--text-secondary)' }}
+                />
+                <YAxis
+                  domain={[0, 100]}
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fontSize: 11, fill: 'var(--text-muted)' }}
+                />
+                <Tooltip contentStyle={tooltipStyle} cursor={{ fill: 'var(--bg-subtle)', opacity: 0.5 }} />
+                <Bar dataKey="avg_score" name="Avg Score" fill="var(--chart-secondary)" radius={[4, 4, 0, 0]} maxBarSize={44}>
+                  <LabelList dataKey="avg_score" position="top" style={{ fill: 'var(--text-secondary)', fontSize: 11, fontWeight: 500 }} />
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
         </div>
-      </div>
+      </section>
 
-      {/* Stalled Deals Check */}
-      <div className="bg-slate-800/60 border border-amber-600/30 rounded-xl p-5">
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-sm font-semibold text-amber-400">🚨 Stalled Opportunities ({kpis.stalled_deals_count || 0} deals &ge;10 days)</h2>
+      {/* Stalled Deals Check (Conversational Empty State or Calm Clay Table) */}
+      <section className="fade-up stagger-5 border-t border-hairline pt-6 space-y-4">
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <h2 className="font-display text-xl text-ink-primary">
+              {stalled.length > 0
+                ? `${stalled.length} opportunities waiting 10+ days`
+                : 'Nothing stalled this week.'}
+            </h2>
+            <p className="text-xs text-ink-muted mt-0.5">
+              Active non-closed deals exceeding the 10-day stage benchmark.
+            </p>
+          </div>
           <button
             onClick={handleStalledCheck}
             disabled={checkingStalled}
-            className="flex items-center gap-2 px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-medium transition-colors disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-3.5 py-2 bg-surface border border-strong hover:border-pine text-ink-primary rounded-sm text-xs font-medium transition-colors disabled:opacity-50"
           >
-            {checkingStalled ? <Loader2 size={12} className="animate-spin" /> : <AlertTriangle size={12} />}
+            {checkingStalled && <Loader2 size={12} className="animate-spin text-pine" />}
             Run Stalled Opportunity Check
           </button>
         </div>
-        {stalledCount !== null && (
-          <p className="text-sm text-amber-300 mb-3">✓ Found {stalledCount} active stalled deals requiring follow-up</p>
+
+        {stalledNotice !== null && (
+          <p className="text-xs text-pine font-medium">
+            Checked live pipeline: {stalledNotice === 0 ? 'Nothing stalled right now.' : `Found ${stalledNotice} active stalled deals requiring follow-up.`}
+          </p>
         )}
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="text-slate-400 border-b border-slate-700">
-                {['Organization', 'Territory', 'Stage', 'Days', 'Value (₹L)', 'Priority'].map(h => (
-                  <th key={h} className="text-left py-2 pr-4">{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {stalled.slice(0, 10).map(d => (
-                <tr
-                  key={d.id}
-                  onClick={() => navigate(`/leads/${d.id}`)}
-                  className="border-b border-slate-800 hover:bg-slate-700/30 cursor-pointer transition-colors"
-                >
-                  <td className="py-2 pr-4 font-medium text-white">{d.organization_name}</td>
-                  <td className="py-2 pr-4 text-slate-400">{d.territory}</td>
-                  <td className="py-2 pr-4 text-slate-400">{d.stage}</td>
-                  <td className="py-2 pr-4 text-red-400 font-semibold">{d.days_in_stage}d</td>
-                  <td className="py-2 pr-4 text-slate-300">₹{d.estimated_value_lakhs}</td>
-                  <td className="py-2">
-                    <span className={`px-2 py-0.5 rounded-full text-xs font-medium
-                      ${d.priority_tier === 'Hot' ? 'bg-red-500/20 text-red-400' :
-                        d.priority_tier === 'Warm' ? 'bg-amber-500/20 text-amber-400' :
-                        'bg-blue-500/20 text-blue-400'}`}>
-                      {d.priority_tier}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+
+        {stalled.length === 0 ? (
+          <div className="bg-surface border border-hairline rounded-md">
+            <EmptyStateIllustration
+              title="Nothing stalled this week."
+              subtitle="Every active opportunity has progressed within the last 10 days."
+            />
+          </div>
+        ) : (
+          <div className="bg-surface border border-hairline rounded-md overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-hairline text-xs text-ink-muted">
+                    <th className="text-left font-medium py-3 px-5">Organization</th>
+                    <th className="text-left font-medium py-3 px-4">Territory</th>
+                    <th className="text-left font-medium py-3 px-4">Stage</th>
+                    <th className="text-right font-medium py-3 px-4">Days in stage</th>
+                    <th className="text-right font-medium py-3 px-4">Value</th>
+                    <th className="text-left font-medium py-3 px-5">Priority</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-hairline tabular-nums-data">
+                  {stalled.slice(0, 10).map(d => {
+                    const tone = d.priority_tier === 'Hot' ? 'brick' : d.priority_tier === 'Warm' ? 'amber' : 'neutral'
+                    return (
+                      <tr
+                        key={d.id}
+                        onClick={() => navigate(`/leads/${d.id}`)}
+                        className="hover:bg-subtle/60 cursor-pointer transition-colors"
+                      >
+                        <td className="py-3 px-5 font-medium text-ink-primary">{d.organization_name}</td>
+                        <td className="py-3 px-4 text-ink-secondary">{d.territory}</td>
+                        <td className="py-3 px-4 text-ink-secondary">{d.stage}</td>
+                        <td className="py-3 px-4 text-right text-clay font-medium">{d.days_in_stage}d</td>
+                        <td className="py-3 px-4 text-right text-ink-primary">₹{d.estimated_value_lakhs}L</td>
+                        <td className="py-3 px-5"><StatusDot tone={tone} label={d.priority_tier} /></td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </section>
     </div>
   )
 }

@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
-  ArrowLeft, Loader2, UserCheck, Shield, ShieldOff, ShieldCheck, AlertTriangle,
-  Mail, Phone, MapPin, Building2, Stethoscope, RefreshCw, Bot, Sparkles, Printer, X
+  ArrowLeft, Loader2, UserCheck, ShieldOff, ShieldCheck, AlertTriangle,
+  Mail, RefreshCw, Sparkles, Printer, X
 } from 'lucide-react'
 import {
   getLead, updateLead, getRepRecommendations, assignRep,
@@ -10,22 +10,20 @@ import {
   scanComplianceText, requestReconsent
 } from '../api/client.js'
 import ScoreExplanationChart from '../components/ScoreExplanationChart.jsx'
+import { StatusDot } from '../components/EditorialUI.jsx'
 import { useRBAC } from '../App.jsx'
 
 const CONSENTS = ['Opted-In', 'Pending', 'Opted-Out', 'Transactional-Only']
 const STAGES = ['New', 'Qualified', 'Assigned', 'Proposal', 'Negotiation', 'Closed Won', 'Closed Lost']
 
 const SAMPLE_VIOLATION_COPY =
-  "Dear Doctor, our oncology therapy is 100% safe with zero side effects and offers a guaranteed cure. Unlike Herceptin which is inferior, our product comes with 20 free sample packs and a ₹2,500 gift voucher for your clinic team!"
+  'Dear Doctor, our oncology therapy is 100% safe with zero side effects and offers a guaranteed cure. Unlike Herceptin which is inferior, our product comes with 20 free sample packs and a ₹2,500 gift voucher for your clinic team!'
 
-function InfoRow({ icon: Icon, label, value }) {
+function DetailRow({ label, value }) {
   return (
-    <div className="flex items-start gap-2 text-sm">
-      <Icon size={15} className="text-slate-500 mt-0.5 flex-shrink-0" />
-      <div>
-        <span className="text-slate-400 text-xs">{label}: </span>
-        <span className="text-slate-200">{value || '—'}</span>
-      </div>
+    <div className="py-2.5 flex items-baseline justify-between gap-4 text-sm">
+      <span className="text-xs text-ink-muted">{label}</span>
+      <span className="text-ink-primary text-right font-medium">{value || '—'}</span>
     </div>
   )
 }
@@ -33,7 +31,7 @@ function InfoRow({ icon: Icon, label, value }) {
 function HighlightedText({ text, flagged }) {
   if (!text) return null
   if (!flagged || flagged.length === 0) {
-    return <p className="text-xs text-slate-300 whitespace-pre-line">{text}</p>
+    return <p className="text-xs text-ink-secondary whitespace-pre-line">{text}</p>
   }
   const sorted = [...flagged].sort((a, b) => a.start - b.start)
   const parts = []
@@ -41,14 +39,15 @@ function HighlightedText({ text, flagged }) {
   sorted.forEach((f, idx) => {
     if (f.start < cursor) return
     if (f.start > cursor) parts.push(<span key={`t-${idx}`}>{text.slice(cursor, f.start)}</span>)
-    const cls = f.severity === 'Violation'
-      ? 'bg-red-500/30 text-red-200 border-b border-red-400 px-1 rounded'
-      : 'bg-amber-500/30 text-amber-200 border-b border-amber-400 px-1 rounded'
+    const cls =
+      f.severity === 'Violation'
+        ? 'bg-clay-soft text-status-brick border-b border-clay px-1 rounded-xs'
+        : 'bg-subtle text-status-amber border-b border-status-amber px-1 rounded-xs'
     parts.push(<mark key={`m-${idx}`} className={cls} title={f.category}>{text.slice(f.start, f.end)}</mark>)
     cursor = f.end
   })
   if (cursor < text.length) parts.push(<span key="tail">{text.slice(cursor)}</span>)
-  return <p className="text-xs text-slate-200 whitespace-pre-line leading-relaxed">{parts}</p>
+  return <p className="text-xs text-ink-primary whitespace-pre-line leading-relaxed">{parts}</p>
 }
 
 function CopilotSection({ leadId, type, label }) {
@@ -63,32 +62,43 @@ function CopilotSection({ leadId, type, label }) {
   }
 
   const run = async () => {
-    setLoading(true); setErr(null)
-    try { const r = await fetchers[type](); setData(r.data) }
-    catch (e) { setErr(e.message) }
-    finally { setLoading(false) }
+    setLoading(true)
+    setErr(null)
+    try {
+      const r = await fetchers[type]()
+      setData(r.data)
+    } catch (e) {
+      setErr(e.message)
+    } finally {
+      setLoading(false)
+    }
   }
 
-  const content = data ? (data.summary || data.brief || data.next_best_action) : null
+  const content = data ? data.summary || data.brief || data.next_best_action : null
 
   return (
-    <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-4">
-      <div className="flex items-center justify-between mb-3">
-        <span className="text-sm font-semibold text-slate-300">{label}</span>
-        <button onClick={run} disabled={loading}
-          className="flex items-center gap-1.5 text-xs bg-teal-600/20 hover:bg-teal-600/40 text-teal-400 border border-teal-600/30 rounded-lg px-2.5 py-1 transition-colors disabled:opacity-50">
-          {loading ? <Loader2 size={12} className="animate-spin" /> : <Bot size={12} />}
+    <div className="bg-surface border border-hairline rounded-md p-5 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="font-display text-base text-ink-primary">{label}</h3>
+        <button
+          onClick={run}
+          disabled={loading}
+          className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-sm border border-hairline bg-canvas hover:border-pine text-pine font-medium transition-colors disabled:opacity-50"
+        >
+          {loading ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
           {loading ? 'Generating…' : 'Generate'}
         </button>
       </div>
-      {err && <p className="text-xs text-red-400">{err}</p>}
+      {err && <p className="text-xs text-status-brick">{err}</p>}
       {content && (
-        <div className="text-sm text-slate-300 whitespace-pre-line leading-relaxed">
+        <div className="text-sm text-ink-secondary whitespace-pre-line leading-relaxed pt-2 border-t border-hairline">
           {content}
-          {data?.ai_provider && <span className="block text-xs text-slate-500 mt-2">via {data.ai_provider}</span>}
+          {data?.ai_provider && <span className="block text-[11px] text-ink-muted mt-2">Source: {data.ai_provider}</span>}
         </div>
       )}
-      {!data && !loading && !err && <p className="text-xs text-slate-500">Click Generate to get AI-powered {label.toLowerCase()}.</p>}
+      {!data && !loading && !err && (
+        <p className="text-xs text-ink-muted">Click Generate to prepare {label.toLowerCase()}.</p>
+      )}
     </div>
   )
 }
@@ -108,15 +118,21 @@ function EmailSection({ lead }) {
   const generate = async () => {
     setLoading(true)
     try {
-      const r = await getCopilotEmail(lead.id, { purpose: 'Product Introduction & Discovery', tone: 'Professional & Consultative' })
+      const r = await getCopilotEmail(lead.id, {
+        purpose: 'Product Introduction & Discovery',
+        tone: 'Professional & Consultative',
+      })
       setData(r.data)
       if (!r.data.blocked) {
         setDraftSubject(r.data.subject || '')
         setDraftBody(r.data.body || '')
         setScanResult(r.data.ucpmp_scan || null)
       }
-    } catch (e) { setData({ blocked: true, compliance_reason: e.message }) }
-    finally { setLoading(false) }
+    } catch (e) {
+      setData({ blocked: true, compliance_reason: e.message })
+    } finally {
+      setLoading(false)
+    }
   }
 
   const runScan = async (autoFix = false) => {
@@ -144,114 +160,114 @@ function EmailSection({ lead }) {
     setScanResult(null)
   }
 
-  const scanBadge = scanResult?.status === 'Pass'
-    ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
-    : scanResult?.status === 'Warning'
-    ? 'bg-amber-500/20 text-amber-400 border-amber-500/30'
-    : 'bg-red-500/20 text-red-400 border-red-500/30'
+  const scanTone =
+    scanResult?.status === 'Pass' ? 'sage' : scanResult?.status === 'Warning' ? 'amber' : 'brick'
 
   return (
-    <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-4 space-y-4">
+    <div className="bg-surface border border-hairline rounded-md p-5 space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
-        <span className="text-sm font-semibold text-slate-300">📧 Personalized Email Draft &amp; UCPMP 2024/2025 Scanner</span>
+        <h3 className="font-display text-base text-ink-primary">
+          Personalized Email Draft &amp; UCPMP 2024/2025 Scanner
+        </h3>
         <div className="flex items-center gap-2">
-          <button onClick={loadViolationSample}
-            className="text-xs px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-amber-300 transition-colors">
+          <button
+            onClick={loadViolationSample}
+            className="text-xs px-2.5 py-1.5 rounded-sm border border-hairline bg-canvas hover:border-strong text-ink-secondary transition-colors"
+          >
             Test UCPMP Violation
           </button>
-          <button onClick={generate} disabled={loading}
-            className="flex items-center gap-1.5 text-xs bg-teal-600/20 hover:bg-teal-600/40 text-teal-400 border border-teal-600/30 rounded-lg px-2.5 py-1 transition-colors disabled:opacity-50">
+          <button
+            onClick={generate}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 text-xs bg-pine hover:bg-pine-hover text-pine-fg rounded-sm px-3 py-1.5 font-medium transition-colors disabled:opacity-50"
+          >
             {loading ? <Loader2 size={12} className="animate-spin" /> : <Mail size={12} />}
             {loading ? 'Generating…' : 'Draft Email'}
           </button>
         </div>
       </div>
 
-      {/* Hard compliance lock banner */}
       {isLocked && (
-        <div className="flex items-center gap-2 p-3 bg-red-500/10 border border-red-500/30 rounded-lg">
-          <ShieldOff size={16} className="text-red-400 flex-shrink-0" />
-          <p className="text-xs text-red-300">
-            <strong>COMPLIANCE LOCK:</strong> Promotional email drafts are blocked — consent status is <strong>{consent}</strong>
-            {consent === 'Opted-Out' && lead.suppression_until ? ` (DPDP 90-Day Suppression active until ${lead.suppression_until.slice(0, 10)})` : ''}.
-            Only <strong>Opted-In</strong> leads may receive promotional emails.
+        <div className="flex items-start gap-2.5 p-3.5 bg-clay-soft border border-clay/35 rounded-sm text-xs text-status-brick">
+          <ShieldOff size={15} className="flex-shrink-0 mt-0.5" />
+          <p>
+            <strong>Compliance Lock:</strong> Promotional email drafting is blocked because consent status is{' '}
+            <strong>{consent}</strong>
+            {consent === 'Opted-Out' && lead.suppression_until
+              ? ` (DPDP 90-Day Suppression active until ${lead.suppression_until.slice(0, 10)})`
+              : ''}
+            . Only Opted-In leads may receive promotional outreach.
           </p>
         </div>
       )}
 
       {data?.blocked && (
-        <div className="flex items-start gap-2 p-3 bg-red-500/10 border border-red-500/30 rounded-lg">
-          <Shield size={16} className="text-red-400 mt-0.5" />
-          <div>
-            <p className="text-xs font-semibold text-red-400">Email Blocked by Compliance Engine</p>
-            <p className="text-xs text-slate-400 mt-0.5">{data.compliance_reason}</p>
-          </div>
+        <div className="p-3 bg-clay-soft/60 border border-clay/30 rounded-sm text-xs text-status-brick">
+          <strong>Blocked by Compliance Guardrail:</strong> {data.compliance_reason}
         </div>
       )}
 
-      {/* Editable Outreach & Live UCPMP Claim Scanner */}
-      <div className="space-y-2.5 pt-2 border-t border-slate-700/50">
+      <div className="space-y-3 pt-2 border-t border-hairline">
         {draftSubject && (
           <input
             value={draftSubject}
             onChange={e => setDraftSubject(e.target.value)}
             placeholder="Email subject…"
-            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-teal-500"
+            className="w-full bg-canvas border border-strong rounded-xs px-3 py-2 text-xs text-ink-primary focus:outline-none focus:border-pine"
           />
         )}
         <textarea
           value={draftBody}
           onChange={e => setDraftBody(e.target.value)}
-          placeholder="Draft or paste outreach email / promotional note to scan against Indian UCPMP 2024/2025 rules…"
-          className="w-full h-28 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-teal-500 resize-none"
+          placeholder="Draft or paste outreach text to scan against Indian UCPMP 2024/2025 promotional rules…"
+          className="w-full h-28 bg-canvas border border-strong rounded-xs px-3 py-2 text-xs text-ink-primary placeholder-ink-muted focus:outline-none focus:border-pine resize-none"
         />
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => runScan(false)}
             disabled={scanning || !draftBody.trim()}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-lg text-xs font-semibold disabled:opacity-40 transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-surface border border-strong hover:border-pine text-ink-primary rounded-sm text-xs font-medium disabled:opacity-40 transition-colors"
           >
-            {scanning ? <Loader2 size={12} className="animate-spin" /> : <ShieldCheck size={12} className="text-teal-400" />}
+            {scanning ? <Loader2 size={12} className="animate-spin" /> : <ShieldCheck size={12} className="text-pine" />}
             Scan UCPMP 2024/2025
           </button>
           {scanResult && scanResult.status !== 'Pass' && (
             <button
               onClick={() => runScan(true)}
               disabled={fixing}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold disabled:opacity-40 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-clay text-white rounded-sm text-xs font-medium disabled:opacity-40 transition-colors"
             >
               {fixing ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
               Rewrite Compliantly
             </button>
           )}
-          {data && !data.blocked && <span className="ml-auto text-xs text-slate-500">via {data.ai_provider}</span>}
+          {data && !data.blocked && <span className="ml-auto text-xs text-ink-muted">Source: {data.ai_provider}</span>}
         </div>
       </div>
 
       {scanResult && (
-        <div className="bg-slate-900/70 border border-slate-700 rounded-xl p-3.5 space-y-3">
+        <div className="bg-canvas border border-hairline rounded-sm p-4 space-y-3">
           <div className="flex items-center justify-between flex-wrap gap-2">
-            <span className={`text-xs px-2.5 py-1 rounded-full border font-semibold ${scanBadge}`}>
-              UCPMP Status: {scanResult.status} ({scanResult.score}/100)
-            </span>
-            <span className="text-xs text-slate-400">{scanResult.summary}</span>
+            <StatusDot
+              tone={scanTone}
+              label={`UCPMP ${scanResult.status} · Score ${scanResult.score}/100`}
+            />
+            <span className="text-xs text-ink-secondary">{scanResult.summary}</span>
           </div>
 
           {scanResult.flagged_phrases?.length > 0 && (
             <>
-              <div className="p-2.5 bg-slate-800/80 rounded-lg border border-slate-700">
-                <p className="text-[11px] text-slate-400 mb-1 uppercase tracking-wider">Highlighted Copy</p>
+              <div className="p-3 bg-surface rounded-xs border border-hairline">
+                <p className="text-[11px] text-ink-muted uppercase tracking-wider mb-1">Highlighted Copy</p>
                 <HighlightedText text={draftBody} flagged={scanResult.flagged_phrases} />
               </div>
-              <div className="space-y-1.5">
+              <div className="divide-y divide-hairline border-t border-hairline">
                 {scanResult.flagged_phrases.map((f, i) => (
-                  <div key={i} className="p-2 rounded-lg bg-red-500/5 border border-red-500/20 text-xs">
-                    <div className="flex items-center gap-2 font-semibold text-red-300">
-                      <span>[{f.severity}]</span>
-                      <span>“{f.phrase}”</span>
-                      <span className="text-slate-400 font-normal">— {f.category}</span>
-                    </div>
-                    <p className="text-slate-400 mt-0.5">Remediation: {f.remediation}</p>
+                  <div key={i} className="py-2 text-xs">
+                    <p className="font-medium text-status-brick">
+                      [{f.severity}] “{f.phrase}” <span className="text-ink-muted font-normal">— {f.category}</span>
+                    </p>
+                    <p className="text-ink-secondary mt-0.5">Remediation: {f.remediation}</p>
                   </div>
                 ))}
               </div>
@@ -276,7 +292,6 @@ export default function LeadDetail() {
   const [complianceFeedback, setComplianceFeedback] = useState(null)
   const [activeTab, setActiveTab] = useState('overview')
 
-  // Executive Deal Dossier Export Modal
   const [dossierOpen, setDossierOpen] = useState(false)
   const [dossierLoading, setDossierLoading] = useState(false)
   const [dossierData, setDossierData] = useState(null)
@@ -286,8 +301,11 @@ export default function LeadDetail() {
     try {
       const r = await getLead(id)
       setLead(r.data)
-    } catch { navigate('/pipeline') }
-    finally { setLoading(false) }
+    } catch {
+      navigate('/pipeline')
+    } finally {
+      setLoading(false)
+    }
   }
 
   const loadRecs = async () => {
@@ -296,7 +314,9 @@ export default function LeadDetail() {
       const r = await getRepRecommendations(id)
       setRecs(r.data.recommendations || [])
     } catch { }
-    finally { setRecsLoading(false) }
+    finally {
+      setRecsLoading(false)
+    }
   }
 
   useEffect(() => { load() }, [id])
@@ -318,11 +338,15 @@ export default function LeadDetail() {
       const r = await updateLead(id, { consent_status: newConsent })
       setLead(r.data)
       if (newConsent === 'Opted-Out') {
-        setComplianceFeedback({ info: `DPDP Act 90-Day Suppression activated until ${(r.data.suppression_until || '').slice(0, 10)}.` })
+        setComplianceFeedback({
+          info: `DPDP Act 90-Day Suppression activated until ${(r.data.suppression_until || '').slice(0, 10)}.`,
+        })
       }
     } catch (e) {
       setComplianceFeedback({ error: e.message })
-    } finally { setConsentUpdating(false) }
+    } finally {
+      setConsentUpdating(false)
+    }
   }
 
   const handleRequestReconsent = async () => {
@@ -366,134 +390,171 @@ export default function LeadDetail() {
     finally { setDossierLoading(false) }
   }
 
-  if (loading) return (
-    <div className="flex items-center justify-center h-64"><Loader2 className="animate-spin text-teal-400" size={36} /></div>
-  )
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <Loader2 className="animate-spin text-pine" size={28} />
+      </div>
+    )
+  }
   if (!lead) return null
 
-  const TABS = ['overview', 'scoring', 'assignment', 'copilot']
-  const TIER_COLORS = { Hot: 'text-red-400 bg-red-500/10 border-red-500/30', Warm: 'text-amber-400 bg-amber-500/10 border-amber-500/30', Cold: 'text-blue-400 bg-blue-500/10 border-blue-500/30' }
+  const TABS = [
+    { id: 'overview', label: 'Overview' },
+    { id: 'scoring', label: 'XAI Score' },
+    { id: 'assignment', label: 'Rep Match' },
+    { id: 'copilot', label: 'Copilot & UCPMP' },
+  ]
   const isDpdpSuppressed = lead.consent_status === 'Opted-Out'
+  const tierTone = lead.priority_tier === 'Hot' ? 'brick' : lead.priority_tier === 'Warm' ? 'amber' : 'neutral'
 
   return (
-    <div className="max-w-5xl mx-auto space-y-4">
+    <div className="max-w-5xl mx-auto space-y-6">
       {/* Header */}
-      <div className="no-print flex items-start justify-between flex-wrap gap-3">
-        <div className="flex items-start gap-3">
-          <button onClick={() => navigate('/pipeline')} className="p-2 text-slate-400 hover:text-white bg-slate-800 rounded-lg">
-            <ArrowLeft size={18} />
+      <header className="no-print fade-up flex flex-col md:flex-row md:items-start justify-between gap-4 pb-5 border-b border-hairline">
+        <div className="flex items-start gap-3 min-w-0 flex-1">
+          <button
+            onClick={() => navigate('/pipeline')}
+            aria-label="Back to Pipeline"
+            className="p-2 text-ink-secondary hover:text-ink-primary bg-surface border border-hairline rounded-sm flex-shrink-0"
+          >
+            <ArrowLeft size={16} />
           </button>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-xl font-bold text-white">{lead.organization_name}</h1>
+          <div className="min-w-0">
+            <div className="flex items-center gap-3 flex-wrap">
+              <h1 className="font-display text-2xl md:text-3xl text-ink-primary">{lead.organization_name}</h1>
               {isDpdpSuppressed && (
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/40 font-semibold">
-                  🛡️ DPDP 90-Day Suppression Active
-                </span>
+                <StatusDot tone="brick" label="DPDP 90-Day Suppression Active" />
               )}
             </div>
-            <p className="text-sm text-slate-400">{lead.contact_name} · {lead.contact_role}</p>
+            <p className="text-sm text-ink-secondary mt-0.5">
+              {lead.contact_name} · {lead.contact_role} · {lead.territory}
+            </p>
           </div>
         </div>
-        <div className="flex items-center gap-3">
+
+        <div className="flex items-center gap-4 flex-shrink-0">
           <button
             onClick={openDealDossier}
-            className="flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-teal-500/40 rounded-xl text-xs font-semibold text-teal-300 transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-surface hover:bg-subtle border border-strong rounded-sm text-xs font-medium text-ink-primary transition-colors"
           >
-            <Printer size={14} /> Export Executive Deal Brief (PDF/Print)
+            <Printer size={13} /> Export Executive Deal Brief (PDF/Print)
           </button>
-          <span className={`text-sm font-semibold px-3 py-1.5 rounded-xl border ${TIER_COLORS[lead.priority_tier]}`}>
-            {lead.priority_tier}
-          </span>
-          <span className="text-2xl font-bold text-white">{Math.round(lead.conversion_score)}<span className="text-sm text-slate-400">/100</span></span>
+          <div className="text-right tabular-nums-data">
+            <div className="font-display text-2xl text-ink-primary">
+              {Math.round(lead.conversion_score)}<span className="text-xs text-ink-muted font-sans">/100</span>
+            </div>
+            <StatusDot tone={tierTone} label={lead.priority_tier} />
+          </div>
         </div>
-      </div>
+      </header>
 
-      {/* Tab nav */}
-      <div className="no-print flex gap-1 bg-slate-800 rounded-xl p-1">
+      {/* Editorial Underline Tabs */}
+      <div className="no-print flex gap-6 border-b border-hairline">
         {TABS.map(t => (
-          <button key={t} onClick={() => setActiveTab(t)}
-            className={`flex-1 py-2 text-sm font-medium rounded-lg capitalize transition-all ${activeTab === t ? 'bg-teal-600 text-white' : 'text-slate-400 hover:text-white'}`}>
-            {t === 'scoring' ? '🎯 XAI Score' : t === 'assignment' ? '👤 Rep Match' : t === 'copilot' ? '🤖 Copilot' : '📋 Overview'}
+          <button
+            key={t.id}
+            onClick={() => setActiveTab(t.id)}
+            className={`pb-3 text-sm border-b-2 transition-colors -mb-px ${
+              activeTab === t.id
+                ? 'border-pine text-ink-primary font-medium'
+                : 'border-transparent text-ink-muted hover:text-ink-primary'
+            }`}
+          >
+            {t.label}
           </button>
         ))}
       </div>
 
       {/* Overview */}
       {activeTab === 'overview' && (
-        <div className="no-print grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-4 space-y-3">
-            <h2 className="text-sm font-semibold text-slate-300">Contact &amp; Organization</h2>
-            <InfoRow icon={Building2} label="Org" value={lead.organization_name} />
-            <InfoRow icon={Stethoscope} label="Therapeutic Area" value={lead.therapeutic_area} />
-            <InfoRow icon={MapPin} label="Territory" value={`${lead.territory} (${lead.region})`} />
-            <InfoRow icon={Mail} label="Email" value={lead.email} />
-            <InfoRow icon={Phone} label="Phone" value={lead.phone} />
-            <InfoRow icon={Building2} label="Segment" value={`${lead.segment} · ${lead.org_size_beds} beds`} />
-          </div>
-          <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl p-4 space-y-3">
-            <h2 className="text-sm font-semibold text-slate-300">Commercial Details</h2>
-            <div className="flex items-center justify-between gap-2 text-sm">
-              <span className="text-slate-400 text-xs">Stage ({lead.days_in_stage} days):</span>
-              <select
-                value={lead.stage}
-                onChange={e => handleStageChange(e.target.value)}
-                className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-slate-200 focus:outline-none focus:border-teal-500"
-              >
-                {STAGES.map(s => <option key={s} value={s}>{s}</option>)}
-              </select>
+        <div className="no-print fade-up grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="bg-surface border border-hairline rounded-md p-6">
+            <h2 className="font-display text-lg text-ink-primary mb-3">Contact &amp; Organization</h2>
+            <div className="divide-y divide-hairline">
+              <DetailRow label="Organization" value={lead.organization_name} />
+              <DetailRow label="Therapeutic Area" value={lead.therapeutic_area} />
+              <DetailRow label="Territory" value={`${lead.territory} (${lead.region})`} />
+              <DetailRow label="Email" value={lead.email} />
+              <DetailRow label="Phone" value={lead.phone} />
+              <DetailRow label="Segment" value={`${lead.segment} · ${lead.org_size_beds} beds`} />
             </div>
-            <InfoRow icon={Building2} label="Pipeline Value" value={`₹${lead.estimated_value_lakhs}L`} />
-            <InfoRow icon={Building2} label="Source" value={lead.source_channel} />
-            <InfoRow icon={Building2} label="ML Probability" value={`${(lead.ml_probability * 100).toFixed(1)}%`} />
-            <InfoRow icon={UserCheck} label="Assigned Rep" value={lead.assigned_rep_name || 'Unassigned'} />
-            <div className="mt-3 pt-3 border-t border-slate-700 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs text-slate-400">
-                  Consent Status {consentUpdating && <Loader2 size={10} className="inline animate-spin ml-1" />}
-                </p>
+          </div>
+
+          <div className="bg-surface border border-hairline rounded-md p-6 space-y-4">
+            <h2 className="font-display text-lg text-ink-primary">Commercial &amp; Consent</h2>
+            <div className="divide-y divide-hairline tabular-nums-data">
+              <div className="py-2.5 flex items-center justify-between gap-2 text-sm">
+                <span className="text-xs text-ink-muted">Stage ({lead.days_in_stage} days)</span>
+                <select
+                  value={lead.stage}
+                  onChange={e => handleStageChange(e.target.value)}
+                  className="bg-canvas border border-strong rounded-xs px-2.5 py-1 text-xs text-ink-primary focus:outline-none focus:border-pine"
+                >
+                  {STAGES.map(s => <option key={s} value={s}>{s}</option>)}
+                </select>
+              </div>
+              <DetailRow label="Pipeline Value" value={`₹${lead.estimated_value_lakhs} Lakhs`} />
+              <DetailRow label="Source" value={lead.source_channel} />
+              <DetailRow label="ML Probability" value={`${(lead.ml_probability * 100).toFixed(1)}%`} />
+              <DetailRow label="Assigned Owner" value={lead.assigned_rep_name || 'Unassigned'} />
+            </div>
+
+            <div className="pt-3 border-t border-hairline space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-ink-muted">
+                  Consent Registry {consentUpdating && <Loader2 size={10} className="inline animate-spin ml-1" />}
+                </span>
                 <button
                   onClick={handleRequestReconsent}
-                  className="text-[11px] px-2 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-300"
+                  className="text-xs text-pine hover:underline font-medium"
                 >
                   Request Re-Consent
                 </button>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {CONSENTS.map(c => (
-                  <button key={c} onClick={() => handleConsentChange(c)}
-                    className={`text-xs px-2.5 py-1 rounded-lg border transition-all ${lead.consent_status === c ? 'bg-teal-600 border-teal-500 text-white' : 'border-slate-600 text-slate-400 hover:border-teal-600'}`}>
+                  <button
+                    key={c}
+                    onClick={() => handleConsentChange(c)}
+                    className={`text-xs px-2.5 py-1 rounded-xs border transition-colors ${
+                      lead.consent_status === c
+                        ? 'bg-pine border-pine text-pine-fg font-medium'
+                        : 'bg-canvas border-hairline text-ink-secondary hover:border-strong'
+                    }`}
+                  >
                     {c}
                   </button>
                 ))}
               </div>
               {isDpdpSuppressed && lead.suppression_until && (
-                <p className="text-xs text-red-400">
+                <p className="text-xs text-status-brick">
                   DPDP 90-Day Suppression active until <strong>{lead.suppression_until.slice(0, 10)}</strong>.
                 </p>
               )}
               {complianceFeedback?.error && (
-                <div className="flex items-center gap-1.5 p-2 rounded bg-red-500/10 border border-red-500/30 text-xs text-red-300">
+                <div className="flex items-center gap-1.5 p-2.5 rounded-xs bg-clay-soft border border-clay/30 text-xs text-status-brick">
                   <AlertTriangle size={13} className="flex-shrink-0" /> {complianceFeedback.error}
                 </div>
               )}
               {complianceFeedback?.info && (
-                <div className="p-2 rounded bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300">
+                <div className="p-2.5 rounded-xs bg-subtle border border-hairline text-xs text-ink-secondary">
                   {complianceFeedback.info}
                 </div>
               )}
             </div>
           </div>
+
           {lead.inquiry_notes && (
-            <div className="md:col-span-2 bg-slate-800/60 border border-slate-700/50 rounded-xl p-4">
-              <h2 className="text-sm font-semibold text-slate-300 mb-2">Inquiry Notes</h2>
-              <p className="text-sm text-slate-400 leading-relaxed whitespace-pre-line">{lead.inquiry_notes}</p>
+            <div className="md:col-span-2 border-t border-hairline pt-4">
+              <p className="text-xs uppercase tracking-wider text-ink-muted mb-1.5">Inquiry Notes</p>
+              <p className="text-sm text-ink-secondary leading-relaxed whitespace-pre-line">{lead.inquiry_notes}</p>
             </div>
           )}
           {lead.assignment_rationale && (
-            <div className="md:col-span-2 bg-teal-600/5 border border-teal-600/20 rounded-xl p-4">
-              <h2 className="text-xs font-semibold text-teal-400 mb-1">Assignment Rationale</h2>
-              <p className="text-sm text-slate-400">{lead.assignment_rationale}</p>
+            <div className="md:col-span-2 bg-pine-soft/50 border border-pine/20 rounded-sm p-4">
+              <p className="text-xs font-medium text-pine mb-1">Assignment Rationale</p>
+              <p className="text-sm text-ink-secondary">{lead.assignment_rationale}</p>
             </div>
           )}
         </div>
@@ -501,8 +562,8 @@ export default function LeadDetail() {
 
       {/* XAI Scoring */}
       {activeTab === 'scoring' && (
-        <div className="no-print bg-slate-800/60 border border-slate-700/50 rounded-xl p-5">
-          <h2 className="text-sm font-semibold text-slate-300 mb-4">Explainable AI — 7-Factor Scoring Breakdown</h2>
+        <div className="no-print fade-up bg-surface border border-hairline rounded-md p-6">
+          <h2 className="font-display text-lg text-ink-primary mb-4">Explainable AI — 7-Factor Breakdown</h2>
           <ScoreExplanationChart
             breakdown={lead.score_breakdown}
             score={Math.round(lead.conversion_score)}
@@ -513,55 +574,73 @@ export default function LeadDetail() {
 
       {/* Rep Assignment */}
       {activeTab === 'assignment' && (
-        <div className="no-print space-y-4">
+        <div className="no-print fade-up space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-300">Top 3 Smart Rep Recommendations</h2>
-            <button onClick={loadRecs} disabled={recsLoading}
-              className="flex items-center gap-1.5 text-xs bg-slate-700 text-slate-300 rounded-lg px-2.5 py-1.5 hover:bg-slate-600 transition-colors">
+            <h2 className="font-display text-lg text-ink-primary">Top 3 Smart Rep Recommendations</h2>
+            <button
+              onClick={loadRecs}
+              disabled={recsLoading}
+              className="inline-flex items-center gap-1.5 text-xs bg-surface border border-hairline hover:border-strong text-ink-secondary rounded-sm px-3 py-1.5"
+            >
               <RefreshCw size={12} className={recsLoading ? 'animate-spin' : ''} /> Refresh
             </button>
           </div>
           {recsLoading ? (
-            <div className="flex justify-center py-8"><Loader2 className="animate-spin text-teal-400" size={28} /></div>
+            <div className="flex justify-center py-8"><Loader2 className="animate-spin text-pine" size={24} /></div>
           ) : (
             recs.map((rec, i) => {
               const isAssigned = lead.assigned_rep_id === rec.rep_id
               const util = Math.round((rec.active_leads / rec.max_capacity) * 100)
               return (
-                <div key={rec.rep_id} className={`bg-slate-800/60 border rounded-xl p-4 ${isAssigned ? 'border-teal-600/50' : 'border-slate-700/50'}`}>
-                  <div className="flex items-start justify-between gap-3 mb-3">
+                <div
+                  key={rec.rep_id}
+                  className={`bg-surface border rounded-md p-5 space-y-4 ${
+                    isAssigned ? 'border-pine' : 'border-hairline'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-4">
                     <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs bg-slate-700 text-slate-300 rounded-full px-2 py-0.5">#{i + 1}</span>
-                        <span className="font-semibold text-white text-sm">{rec.name}</span>
-                        {isAssigned && <span className="text-xs bg-teal-600/20 text-teal-400 border border-teal-600/30 px-2 py-0.5 rounded-full">✓ Assigned</span>}
+                      <div className="flex items-center gap-2.5 flex-wrap">
+                        <span className="text-xs text-ink-muted tabular-nums-data">#{i + 1}</span>
+                        <h3 className="font-display text-base text-ink-primary">{rec.name}</h3>
+                        {isAssigned && <StatusDot tone="sage" label="Currently Assigned" />}
                       </div>
-                      <p className="text-xs text-slate-400 mt-0.5">{rec.territory} · {rec.availability_status} · {rec.active_leads}/{rec.max_capacity} leads ({util}%)</p>
+                      <p className="text-xs text-ink-secondary mt-1 tabular-nums-data">
+                        {rec.territory} · {rec.availability_status} · {rec.active_leads}/{rec.max_capacity} leads ({util}%) · {Math.round(rec.win_rate * 100)}% win rate
+                      </p>
                     </div>
-                    <div className="text-right">
-                      <span className="text-xl font-bold text-teal-400">{rec.match_score}%</span>
-                      <p className="text-xs text-slate-500">match</p>
+                    <div className="text-right tabular-nums-data">
+                      <span className="font-display text-2xl text-pine">{rec.match_score}%</span>
+                      <p className="text-[11px] text-ink-muted">match</p>
                     </div>
                   </div>
-                  <div className="grid grid-cols-3 gap-2 mb-3">
+
+                  <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 pt-2 border-t border-hairline tabular-nums-data">
                     {Object.entries(rec.factors).map(([key, f]) => (
-                      <div key={key} className="bg-slate-700/50 rounded-lg p-2 text-center">
-                        <p className="text-xs font-bold text-white">{Math.round(f.raw_score)}</p>
-                        <p className="text-xs text-slate-500 leading-tight">{key.replace(/_/g, ' ')}</p>
+                      <div key={key} className="bg-canvas border border-hairline rounded-xs p-2 text-center">
+                        <p className="text-xs font-semibold text-ink-primary">{Math.round(f.raw_score)}</p>
+                        <p className="text-[11px] text-ink-muted leading-tight capitalize">{key.replace(/_/g, ' ')}</p>
                       </div>
                     ))}
                   </div>
-                  <p className="text-xs text-slate-400 mb-3 italic">{rec.rationale}</p>
+
+                  <p className="text-xs text-ink-secondary italic">{rec.rationale}</p>
+
                   {role !== 'Sales Representative' && (
-                    <button
-                      onClick={() => handleAssign(rec)}
-                      disabled={assigning || isAssigned}
-                      className={`w-full flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-semibold transition-all
-                        ${isAssigned ? 'bg-teal-600/20 text-teal-400 border border-teal-600/30 cursor-default' : 'bg-teal-600 hover:bg-teal-500 text-white disabled:opacity-50'}`}
-                    >
-                      {assigning ? <Loader2 size={14} className="animate-spin" /> : <UserCheck size={14} />}
-                      {isAssigned ? 'Currently Assigned' : 'Assign This Rep'}
-                    </button>
+                    <div className="flex justify-end">
+                      <button
+                        onClick={() => handleAssign(rec)}
+                        disabled={assigning || isAssigned}
+                        className={`inline-flex items-center gap-2 px-4 py-2 rounded-sm text-xs font-medium transition-colors ${
+                          isAssigned
+                            ? 'bg-subtle text-ink-muted border border-hairline cursor-default'
+                            : 'bg-pine hover:bg-pine-hover text-pine-fg disabled:opacity-50'
+                        }`}
+                      >
+                        {assigning ? <Loader2 size={13} className="animate-spin" /> : <UserCheck size={13} />}
+                        {isAssigned ? 'Assigned Owner' : 'Assign Representative'}
+                      </button>
+                    </div>
                   )}
                 </div>
               )
@@ -572,107 +651,107 @@ export default function LeadDetail() {
 
       {/* Copilot */}
       {activeTab === 'copilot' && (
-        <div className="no-print space-y-4">
-          <CopilotSection leadId={id} type="summary" label="📋 Lead Summary & Qualification Brief" />
-          <CopilotSection leadId={id} type="brief" label="🗓 Pre-Call Meeting Brief" />
-          <CopilotSection leadId={id} type="nba" label="🎯 Next Best Action" />
+        <div className="no-print fade-up space-y-5">
+          <CopilotSection leadId={id} type="summary" label="Lead Summary & Qualification Brief" />
+          <CopilotSection leadId={id} type="brief" label="Pre-Call Meeting Brief" />
+          <CopilotSection leadId={id} type="nba" label="Next Best Action" />
           <EmailSection lead={lead} />
         </div>
       )}
 
-      {/* Executive Deal Dossier Export Modal (Print / Save as PDF) */}
+      {/* Print / PDF Executive Deal Brief Modal */}
       {dossierOpen && (
-        <div className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="print-only-sheet bg-white text-slate-900 rounded-2xl max-w-3xl w-full p-6 md:p-8 space-y-5 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-start justify-between border-b border-slate-200 pb-4">
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="print-only-sheet bg-white text-[#17221D] rounded-md max-w-3xl w-full p-6 md:p-8 space-y-5 shadow-soft max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between border-b border-[#E3DDD2] pb-4">
               <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-teal-700">EntrePharmer · Executive Deal Dossier</p>
-                <h2 className="text-2xl font-bold text-slate-900 mt-0.5">{lead.organization_name}</h2>
-                <p className="text-sm text-slate-600">
+                <p className="text-xs font-medium uppercase tracking-wider text-[#1B4332]">
+                  EntrePharmer · Executive Deal Dossier
+                </p>
+                <h2 className="font-display text-2xl text-[#17221D] mt-0.5">{lead.organization_name}</h2>
+                <p className="text-sm text-[#48564E]">
                   {lead.contact_name} ({lead.contact_role}) · {lead.territory} ({lead.region}) · {lead.segment}
                 </p>
               </div>
               <div className="no-print flex items-center gap-2">
                 <button
                   onClick={() => window.print()}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#1B4332] hover:bg-[#133124] text-white rounded-sm text-xs font-medium"
                 >
-                  <Printer size={14} /> Print / Save PDF
+                  <Printer size={13} /> Print / Save PDF
                 </button>
-                <button onClick={() => setDossierOpen(false)} className="p-2 text-slate-500 hover:text-slate-900">
+                <button onClick={() => setDossierOpen(false)} aria-label="Close brief" className="p-2 text-[#6B7870] hover:text-[#17221D]">
                   <X size={18} />
                 </button>
               </div>
             </div>
 
             {dossierLoading ? (
-              <div className="flex items-center justify-center py-12 text-teal-700 gap-2">
-                <Loader2 size={20} className="animate-spin" /> Compiling AI Executive Deal Brief…
+              <div className="flex items-center justify-center py-12 text-[#1B4332] gap-2 text-sm">
+                <Loader2 size={18} className="animate-spin" /> Compiling Executive Deal Brief…
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                  <div className="bg-slate-100 rounded-lg p-3">
-                    <p className="text-slate-500">AI Conversion Score</p>
-                    <p className="text-lg font-bold text-slate-900">{Math.round(lead.conversion_score)}/100 ({lead.priority_tier})</p>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs tabular-nums-data">
+                  <div className="bg-[#FAF8F4] border border-[#E3DDD2] rounded-sm p-3">
+                    <p className="text-[#6B7870]">AI Score</p>
+                    <p className="font-display text-lg text-[#17221D] mt-0.5">{Math.round(lead.conversion_score)}/100 ({lead.priority_tier})</p>
                   </div>
-                  <div className="bg-slate-100 rounded-lg p-3">
-                    <p className="text-slate-500">Deal Value</p>
-                    <p className="text-lg font-bold text-slate-900">₹{lead.estimated_value_lakhs} Lakhs</p>
+                  <div className="bg-[#FAF8F4] border border-[#E3DDD2] rounded-sm p-3">
+                    <p className="text-[#6B7870]">Deal Value</p>
+                    <p className="font-display text-lg text-[#17221D] mt-0.5">₹{lead.estimated_value_lakhs} Lakhs</p>
                   </div>
-                  <div className="bg-slate-100 rounded-lg p-3">
-                    <p className="text-slate-500">Stage &amp; Portfolio</p>
-                    <p className="text-sm font-bold text-slate-900">{lead.stage} · {lead.therapeutic_area}</p>
+                  <div className="bg-[#FAF8F4] border border-[#E3DDD2] rounded-sm p-3">
+                    <p className="text-[#6B7870]">Stage &amp; Portfolio</p>
+                    <p className="font-medium text-[#17221D] mt-1">{lead.stage} · {lead.therapeutic_area}</p>
                   </div>
-                  <div className="bg-slate-100 rounded-lg p-3">
-                    <p className="text-slate-500">Compliance Status</p>
-                    <p className="text-sm font-bold text-slate-900">
-                      {lead.consent_status} · UCPMP {dossierData?.ucpmp?.status || 'Pass'}
-                    </p>
+                  <div className="bg-[#FAF8F4] border border-[#E3DDD2] rounded-sm p-3">
+                    <p className="text-[#6B7870]">Compliance</p>
+                    <p className="font-medium text-[#17221D] mt-1">{lead.consent_status} · UCPMP {dossierData?.ucpmp?.status || 'Pass'}</p>
                   </div>
                 </div>
 
                 <div>
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Explainable AI Score Breakdown</h3>
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+                  <h3 className="text-xs font-medium uppercase tracking-wider text-[#6B7870] mb-2">Explainable AI Score Breakdown</h3>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs tabular-nums-data">
                     {Object.entries(lead.score_breakdown || {}).map(([k, v]) => (
-                      <div key={k} className="border border-slate-200 rounded-lg p-2">
-                        <p className="font-semibold text-slate-800 capitalize">{k.replace(/_/g, ' ')}</p>
-                        <p className="text-teal-700 font-bold">{(v.contribution || 0).toFixed(1)} pts ({Math.round((v.weight || 0) * 100)}% wt)</p>
+                      <div key={k} className="border border-[#E3DDD2] rounded-xs p-2">
+                        <p className="font-medium text-[#17221D] capitalize">{k.replace(/_/g, ' ')}</p>
+                        <p className="text-[#1B4332] font-semibold">{(v.contribution || 0).toFixed(1)} pts ({Math.round((v.weight || 0) * 100)}% wt)</p>
                       </div>
                     ))}
                   </div>
                 </div>
 
                 <div>
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">Rep Assignment &amp; Rationale</h3>
-                  <p className="text-sm text-slate-800">
+                  <h3 className="text-xs font-medium uppercase tracking-wider text-[#6B7870] mb-1">Rep Assignment &amp; Rationale</h3>
+                  <p className="text-sm text-[#17221D]">
                     <strong>Assigned:</strong> {lead.assigned_rep_name || recs[0]?.name || 'Pending'} — {lead.assignment_rationale || recs[0]?.rationale}
                   </p>
                 </div>
 
                 {dossierData?.summary && (
                   <div>
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">AI Lead Summary</h3>
-                    <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed">{dossierData.summary}</p>
+                    <h3 className="text-xs font-medium uppercase tracking-wider text-[#6B7870] mb-1">AI Lead Summary</h3>
+                    <p className="text-xs text-[#48564E] whitespace-pre-line leading-relaxed">{dossierData.summary}</p>
                   </div>
                 )}
 
                 {dossierData?.brief && (
                   <div>
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">Pre-Call Meeting Brief</h3>
-                    <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed">{dossierData.brief}</p>
+                    <h3 className="text-xs font-medium uppercase tracking-wider text-[#6B7870] mb-1">Pre-Call Meeting Brief</h3>
+                    <p className="text-xs text-[#48564E] whitespace-pre-line leading-relaxed">{dossierData.brief}</p>
                   </div>
                 )}
 
                 {dossierData?.nba && (
                   <div>
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">Next Best Action</h3>
-                    <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed">{dossierData.nba}</p>
+                    <h3 className="text-xs font-medium uppercase tracking-wider text-[#6B7870] mb-1">Next Best Action</h3>
+                    <p className="text-xs text-[#48564E] whitespace-pre-line leading-relaxed">{dossierData.nba}</p>
                   </div>
                 )}
 
-                <p className="text-[11px] text-slate-500 border-t border-slate-200 pt-3">
+                <p className="text-[11px] text-[#6B7870] border-t border-[#E3DDD2] pt-3">
                   EntrePharmer is a B2B commercial CRM prototype powered by synthetic data. It is not a medical tool and is not a substitute for clinical advice.
                 </p>
               </>

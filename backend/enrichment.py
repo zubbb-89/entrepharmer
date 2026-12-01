@@ -8,8 +8,10 @@ from pypdf import PdfReader
 from rapidfuzz import fuzz
 
 from database import DEFAULT_SCORING_WEIGHTS, TERRITORY_REGION_MAP, log_audit, utc_now
-from genai_copilot import _call_gemini_vision_extract, _call_llm_text
+from genai_copilot import _call_gemini_vision_extract, _call_llm_text, load_backend_env
 from ml_engine import get_scoring_weights, ml_engine
+
+load_backend_env()
 
 CITIES = list(TERRITORY_REGION_MAP.keys()) + ["Bangalore", "Delhi", "Gurugram", "Noida"]
 CITY_NORMALIZE = {
@@ -143,7 +145,10 @@ def extract_lead_from_input(
                 pass
             vision_data = _call_gemini_vision_extract(file_bytes, content_type or "image/png")
             if vision_data:
-                return {"extracted": vision_data, "ai_provider": "gemini-vision"}
+                base = _deterministic_extract(extracted_text or filename or "")
+                base.update({k: v for k, v in vision_data.items() if v not in (None, "")})
+                base["region"] = TERRITORY_REGION_MAP.get(base.get("territory", "Bengaluru"), "South")
+                return {"extracted": base, "provider": "gemini", "ai_provider": "gemini"}
             if not extracted_text:
                 extracted_text = f"Business card image uploaded ({filename or 'card.png'}). "
         else:
@@ -162,7 +167,8 @@ def extract_lead_from_input(
         )
         llm_resp, provider = _call_llm_text(prompt, "You are a structured B2B pharma lead parser.")
         if llm_resp:
-            match = re.search(r"\{.*\}", llm_resp, re.DOTALL)
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", llm_resp.strip(), flags=re.I)
+            match = re.search(r"\{.*\}", cleaned, re.DOTALL)
             if match:
                 try:
                     parsed = json.loads(match.group(0))
@@ -170,11 +176,15 @@ def extract_lead_from_input(
                     base = _deterministic_extract(extracted_text)
                     base.update({k: v for k, v in parsed.items() if v not in (None, "")})
                     base["region"] = TERRITORY_REGION_MAP.get(base.get("territory", "Bengaluru"), "South")
-                    return {"extracted": base, "ai_provider": ai_provider}
+                    return {"extracted": base, "provider": ai_provider, "ai_provider": ai_provider}
                 except Exception:
                     pass
 
-    return {"extracted": _deterministic_extract(extracted_text or "Bengaluru Oncology Hospital inquiry"), "ai_provider": ai_provider}
+    return {
+        "extracted": _deterministic_extract(extracted_text or "Bengaluru Oncology Hospital inquiry"),
+        "provider": ai_provider,
+        "ai_provider": ai_provider,
+    }
 
 
 def detect_duplicate(conn, lead_data: Dict[str, Any]) -> Dict[str, Any]:

@@ -1,50 +1,114 @@
+import base64
 import json
 import os
 import re
+import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
+from dotenv import load_dotenv
 
 from database import create_notification, log_audit
 
-try:
-    from google import genai
-    from google.genai import types as genai_types
-except Exception:
-    genai = None
-    genai_types = None
+BACKEND_ENV_PATH = Path(__file__).resolve().parent / ".env"
+ROOT_ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
 
-def _get_gemini_client():
+def load_backend_env() -> None:
+    """Load backend/.env (and repo .env fallback) cleanly regardless of working directory."""
+    if BACKEND_ENV_PATH.is_file():
+        load_dotenv(BACKEND_ENV_PATH, override=False)
+    if ROOT_ENV_PATH.is_file():
+        load_dotenv(ROOT_ENV_PATH, override=False)
+
+
+load_backend_env()
+
+_GEMINI_FALLBACK_MODELS = [
+    "gemini-3-flash-preview",
+    "gemini-flash-lite-latest",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-flash-latest",
+    "gemini-3.8-flash",
+]
+_ACTIVE_GEMINI_CACHE: Dict[str, str] = {}
+
+
+def _gemini_model_candidates(api_key: str) -> List[str]:
+    configured = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    cached = _ACTIVE_GEMINI_CACHE.get(api_key)
+    ordered = ([cached] if cached else []) + [configured] + _GEMINI_FALLBACK_MODELS
+    seen = set()
+    return [m for m in ordered if m and not (m in seen or seen.add(m))]
+
+
+def _call_gemini_native(
+    parts: List[Dict[str, Any]],
+    system_instruction: str = "",
+    temperature: float = 0.35,
+    total_timeout_s: float = 10.0,
+) -> Optional[str]:
+    """Call native Google Gemini generateContent endpoint with x-goog-api-key header."""
+    load_backend_env()
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key or genai is None:
+    if not api_key:
         return None
-    try:
-        return genai.Client(api_key=api_key)
-    except Exception:
-        return None
+
+    payload: Dict[str, Any] = {
+        "contents": [{"parts": parts}],
+        "generationConfig": {"temperature": temperature},
+    }
+    if system_instruction:
+        payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
+
+    headers = {
+        "x-goog-api-key": api_key,
+        "Content-Type": "application/json",
+    }
+    deadline = time.monotonic() + total_timeout_s
+
+    for model_name in _gemini_model_candidates(api_key):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.4:
+            break
+        try:
+            with httpx.Client(timeout=min(10.0, remaining)) as http:
+                resp = http.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent",
+                    headers=headers,
+                    json=payload,
+                )
+            if resp.status_code == 200:
+                data = resp.json()
+                resp_parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                text = "\n".join(
+                    p.get("text", "")
+                    for p in resp_parts
+                    if not p.get("thought") and isinstance(p.get("text"), str)
+                ).strip()
+                if text:
+                    _ACTIVE_GEMINI_CACHE[api_key] = model_name
+                    return text
+            elif resp.status_code in (401, 403):
+                # Invalid / unauthorized key: abort cascade cleanly
+                return None
+            else:
+                _ACTIVE_GEMINI_CACHE.pop(api_key, None)
+        except Exception:
+            _ACTIVE_GEMINI_CACHE.pop(api_key, None)
+    return None
 
 
 def _call_llm_text(prompt: str, system_instruction: str = "") -> Tuple[str, str]:
-    """3-Tier Zero-Crash AI caller: Gemini -> Ollama -> offline-nlp."""
-    # Tier 1: Google Gemini API
-    client = _get_gemini_client()
-    if client is not None:
-        try:
-            model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
-            config = None
-            if system_instruction and genai_types is not None:
-                config = genai_types.GenerateContentConfig(system_instruction=system_instruction)
-            resp = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=config,
-            )
-            text = getattr(resp, "text", None)
-            if text and text.strip():
-                return text.strip(), "gemini"
-        except Exception:
-            pass
+    """3-Tier Zero-Crash AI caller: Native Gemini -> Ollama -> offline-nlp."""
+    gemini_text = _call_gemini_native(
+        [{"text": prompt}],
+        system_instruction=system_instruction,
+        total_timeout_s=10.0,
+    )
+    if gemini_text:
+        return gemini_text, "gemini"
 
     # Tier 2: Local Ollama
     ollama_url = os.getenv("OLLAMA_BASE_URL", "").strip().rstrip("/")
@@ -68,20 +132,26 @@ def _call_llm_text(prompt: str, system_instruction: str = "") -> Tuple[str, str]
 
 
 def _call_gemini_vision_extract(image_bytes: bytes, mime_type: str) -> Optional[Dict[str, Any]]:
-    client = _get_gemini_client()
-    if client is None or genai_types is None:
+    prompt = (
+        "Extract B2B Life Sciences / Pharma lead fields from this business card or document image. "
+        "Return ONLY valid JSON with keys: organization_name, contact_name, contact_role, email, phone, "
+        "territory, segment, therapeutic_area, estimated_value_lakhs, inquiry_notes."
+    )
+    b64_img = base64.b64encode(image_bytes).decode("ascii")
+    text = _call_gemini_native(
+        [
+            {"text": prompt},
+            {"inlineData": {"mimeType": mime_type or "image/png", "data": b64_img}},
+        ],
+        system_instruction="You extract structured B2B pharma lead JSON accurately.",
+        temperature=0.1,
+        total_timeout_s=10.0,
+    )
+    if not text:
         return None
     try:
-        model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
-        prompt = (
-            "Extract B2B Life Sciences / Pharma lead fields from this business card or document image. "
-            "Return ONLY valid JSON with keys: organization_name, contact_name, contact_role, email, phone, "
-            "territory, segment, therapeutic_area, estimated_value_lakhs, inquiry_notes."
-        )
-        part = genai_types.Part.from_bytes(data=image_bytes, mime_type=mime_type)
-        resp = client.models.generate_content(model=model_name, contents=[prompt, part])
-        text = (getattr(resp, "text", "") or "").strip()
-        match = re.search(r"\{.*\}", text, re.DOTALL)
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip(), flags=re.I)
+        match = re.search(r"\{.*\}", cleaned, re.DOTALL)
         if match:
             return json.loads(match.group(0))
     except Exception:
@@ -112,6 +182,7 @@ def generate_lead_summary(lead: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "lead_id": lead["id"],
         "summary": text,
+        "provider": provider,
         "ai_provider": provider,
     }
 
@@ -143,6 +214,7 @@ def generate_meeting_brief(lead: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "lead_id": lead["id"],
         "brief": text,
+        "provider": provider,
         "ai_provider": provider,
     }
 
@@ -180,6 +252,7 @@ def generate_next_best_action(lead: Dict[str, Any]) -> Dict[str, Any]:
         "lead_id": lead["id"],
         "recommended_channel": channel,
         "next_best_action": text,
+        "provider": provider,
         "ai_provider": provider,
     }
 
@@ -233,15 +306,17 @@ def generate_email_draft(
             "compliance_reason": reason,
             "subject": None,
             "body": None,
+            "provider": "compliance-guardrail",
             "ai_provider": "compliance-guardrail",
         }
 
     prompt = (
-        f"Draft a concise B2B pharmaceutical commercial email.\n"
+        f"Draft a concise UCPMP 2024/2025 compliant B2B pharmaceutical commercial email "
+        f"(no unqualified safety claims, no gifts, no competitor disparagement).\n"
         f"Recipient: {lead['contact_name']} ({lead['contact_role']}) at {lead['organization_name']}\n"
         f"Therapeutic Area: {lead['therapeutic_area']} | Territory: {lead['territory']}\n"
         f"Purpose: {purpose} | Tone: {tone}\n"
-        f"Return Subject and Body clearly."
+        f"Format first line strictly as 'Subject: <subject line>' followed by a blank line and email body."
     )
     text, provider = _call_llm_text(prompt, "You are EntrePharmer Copilot. Write compliant B2B pharma outreach.")
 
@@ -249,9 +324,12 @@ def generate_email_draft(
         lines = text.splitlines()
         subject = f"EntrePharmer {lead['therapeutic_area']} Partnership — {lead['organization_name']}"
         body_lines = []
+        found_subject = False
         for ln in lines:
-            if ln.lower().startswith("subject:"):
-                subject = ln.split(":", 1)[1].strip()
+            clean_ln = re.sub(r"^\*{1,2}|\*{1,2}$", "", ln.strip())
+            if not found_subject and clean_ln.lower().startswith("subject:"):
+                subject = re.sub(r"^\*{1,2}|\*{1,2}$", "", clean_ln.split(":", 1)[1].strip())
+                found_subject = True
             else:
                 body_lines.append(ln)
         body = "\n".join(body_lines).strip() or text
@@ -275,7 +353,7 @@ def generate_email_draft(
         "lead",
         lead["id"],
         "ALLOWED",
-        f"Generated '{purpose}' email draft for {lead['organization_name']} via {provider}.",
+        f"Generated '{purpose}' email draft for {lead['organization_name']} via provider={provider}.",
     )
     conn.commit()
 
@@ -291,6 +369,7 @@ def generate_email_draft(
         "subject": subject,
         "body": body,
         "ucpmp_scan": ucpmp_scan,
+        "provider": provider,
         "ai_provider": provider,
     }
 
@@ -386,6 +465,7 @@ def answer_pipeline_question(
 
     return {
         "answer": text,
+        "provider": provider,
         "ai_provider": provider,
         "metrics_snapshot": {
             "total_leads": total,

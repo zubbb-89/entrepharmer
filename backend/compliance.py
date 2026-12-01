@@ -205,7 +205,7 @@ def scan_promotional_text(text: str, lead: Optional[Dict[str, Any]] = None) -> D
 def fix_ucpmp_violations(text: str, scan_result: Dict[str, Any]) -> Dict[str, Any]:
     """Rewrite flagged promotional text into UCPMP 2024/2025 compliant B2B pharma copy."""
     if scan_result.get("status") == "Pass":
-        return {"fixed_text": text, "ai_provider": "no-change"}
+        return {"fixed_text": text, "provider": "no-change", "ai_provider": "no-change"}
 
     prompt = (
         "Rewrite the following B2B pharmaceutical email/note to be 100% compliant with Indian UCPMP 2024/2025:\n"
@@ -222,7 +222,7 @@ def fix_ucpmp_violations(text: str, scan_result: Dict[str, Any]) -> Dict[str, An
         "You are an Indian Pharmaceutical Regulatory & UCPMP 2024 Compliance Reviewer. Return only the compliant rewritten text.",
     )
     if ai_text:
-        return {"fixed_text": ai_text, "ai_provider": provider}
+        return {"fixed_text": ai_text, "provider": provider, "ai_provider": provider}
 
     # Deterministic safe rewrite fallback
     fixed = text
@@ -264,7 +264,7 @@ def fix_ucpmp_violations(text: str, scan_result: Dict[str, Any]) -> Dict[str, An
             flags=re.I,
         )
 
-    return {"fixed_text": fixed.strip(), "ai_provider": "offline-nlp"}
+    return {"fixed_text": fixed.strip(), "provider": "offline-nlp", "ai_provider": "offline-nlp"}
 
 
 def compute_suppression_until(days: int = 90) -> str:

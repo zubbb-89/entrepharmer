@@ -6,8 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi import Body, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -43,6 +42,7 @@ from genai_copilot import (
     generate_lead_summary,
     generate_meeting_brief,
     generate_next_best_action,
+    load_backend_env,
 )
 from ml_engine import get_scoring_weights, ml_engine, rescore_all_leads
 from schemas import (
@@ -61,7 +61,7 @@ from schemas import (
     ScoringConfigUpdate,
 )
 
-load_dotenv()
+load_backend_env()
 
 
 @asynccontextmanager
@@ -272,20 +272,38 @@ async def extract_lead(
     request: Request,
     file: Optional[UploadFile] = File(default=None),
     raw_text: str = Form(default=""),
+    x_user_role: str = Header(default="Sales Manager"),
 ):
     content_type = request.headers.get("content-type", "")
     if "application/json" in content_type:
         body = await request.json()
         parsed = ExtractTextRequest(**body)
-        return extract_lead_from_input(raw_text=parsed.raw_text)
+        result = extract_lead_from_input(raw_text=parsed.raw_text)
+    else:
+        file_bytes = await file.read() if file is not None else None
+        result = extract_lead_from_input(
+            raw_text=raw_text,
+            file_bytes=file_bytes,
+            filename=file.filename if file else None,
+            content_type=file.content_type if file else None,
+        )
 
-    file_bytes = await file.read() if file is not None else None
-    return extract_lead_from_input(
-        raw_text=raw_text,
-        file_bytes=file_bytes,
-        filename=file.filename if file else None,
-        content_type=file.content_type if file else None,
-    )
+    conn = get_connection()
+    try:
+        org = (result.get("extracted") or {}).get("organization_name", "Unknown Org")
+        log_audit(
+            conn,
+            x_user_role,
+            "LEAD_EXTRACT",
+            "lead",
+            None,
+            "ALLOWED",
+            f"Extracted B2B lead '{org}' via provider={result.get('provider')}.",
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return result
 
 
 @app.post("/api/leads/import-csv")
@@ -637,48 +655,51 @@ def assign_rep_endpoint(
         conn.close()
 
 
-@app.post("/api/leads/{lead_id}/copilot/summary")
-def copilot_summary(lead_id: int):
+def _run_lead_copilot_action(lead_id: int, generator_fn, action_name: str, actor_role: str) -> Dict[str, Any]:
     conn = get_connection()
     try:
         row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Lead not found")
-        return generate_lead_summary(_format_lead(row))
+        res = generator_fn(_format_lead(row))
+        log_audit(
+            conn,
+            actor_role,
+            action_name,
+            "lead",
+            lead_id,
+            "ALLOWED",
+            f"Executed {action_name} for {row['organization_name']} via provider={res.get('provider')}.",
+        )
+        conn.commit()
+        return res
     finally:
         conn.close()
+
+
+@app.post("/api/leads/{lead_id}/copilot/summary")
+def copilot_summary(lead_id: int, x_user_role: str = Header(default="Sales Manager")):
+    return _run_lead_copilot_action(lead_id, generate_lead_summary, "COPILOT_SUMMARY", x_user_role)
 
 
 @app.post("/api/leads/{lead_id}/copilot/brief")
-def copilot_brief(lead_id: int):
-    conn = get_connection()
-    try:
-        row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Lead not found")
-        return generate_meeting_brief(_format_lead(row))
-    finally:
-        conn.close()
+def copilot_brief(lead_id: int, x_user_role: str = Header(default="Sales Manager")):
+    return _run_lead_copilot_action(lead_id, generate_meeting_brief, "COPILOT_BRIEF", x_user_role)
 
 
 @app.post("/api/leads/{lead_id}/copilot/nba")
-def copilot_nba(lead_id: int):
-    conn = get_connection()
-    try:
-        row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Lead not found")
-        return generate_next_best_action(_format_lead(row))
-    finally:
-        conn.close()
+def copilot_nba(lead_id: int, x_user_role: str = Header(default="Sales Manager")):
+    return _run_lead_copilot_action(lead_id, generate_next_best_action, "COPILOT_NBA", x_user_role)
 
 
 @app.post("/api/leads/{lead_id}/copilot/email")
+@app.post("/api/leads/{lead_id}/draft-email")
 def copilot_email(
     lead_id: int,
-    payload: EmailDraftRequest,
+    payload: Optional[EmailDraftRequest] = Body(default=None),
     x_user_role: str = Header(default="Sales Manager"),
 ):
+    req = payload or EmailDraftRequest()
     conn = get_connection()
     try:
         row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
@@ -687,8 +708,8 @@ def copilot_email(
         return generate_email_draft(
             conn,
             _format_lead(row),
-            purpose=payload.purpose,
-            tone=payload.tone,
+            purpose=req.purpose,
+            tone=req.tone,
             actor_role=x_user_role,
         )
     finally:
@@ -696,10 +717,24 @@ def copilot_email(
 
 
 @app.post("/api/copilot/chat")
-def copilot_chat(payload: CopilotChatRequest):
+def copilot_chat(
+    payload: CopilotChatRequest,
+    x_user_role: str = Header(default="Sales Manager"),
+):
     conn = get_connection()
     try:
-        return answer_pipeline_question(conn, payload.question, payload.role, payload.rep_id)
+        res = answer_pipeline_question(conn, payload.question, payload.role or x_user_role, payload.rep_id)
+        log_audit(
+            conn,
+            payload.role or x_user_role,
+            "COPILOT_CHAT",
+            "copilot",
+            None,
+            "ALLOWED",
+            f"Answered Copilot pipeline query via provider={res.get('provider')}.",
+        )
+        conn.commit()
+        return res
     finally:
         conn.close()
 
@@ -718,12 +753,15 @@ def compliance_scan_text(
                 lead = _format_lead(row)
         scan = scan_promotional_text(payload.text, lead)
         fixed_result = None
+        provider_suffix = ""
         if payload.auto_fix:
             fixed_result = fix_ucpmp_violations(payload.text, scan)
             re_scan = scan_promotional_text(fixed_result["fixed_text"], lead)
             scan["fixed_text"] = fixed_result["fixed_text"]
             scan["fixed_ai_provider"] = fixed_result["ai_provider"]
+            scan["fixed_provider"] = fixed_result.get("provider", fixed_result["ai_provider"])
             scan["re_scan"] = re_scan
+            provider_suffix = f", rewrite_provider={scan['fixed_provider']}"
 
         audit_status = "BLOCKED" if scan["status"] == "Violation" else ("INFO" if scan["status"] == "Warning" else "ALLOWED")
         log_audit(
@@ -733,7 +771,7 @@ def compliance_scan_text(
             "lead" if payload.lead_id else "compliance",
             payload.lead_id,
             audit_status,
-            f"UCPMP scan result: {scan['status']} (score={scan['score']}, violations={scan['violations_count']}, warnings={scan['warnings_count']}).",
+            f"UCPMP scan result: {scan['status']} (score={scan['score']}, violations={scan['violations_count']}, warnings={scan['warnings_count']}{provider_suffix}).",
         )
         conn.commit()
         return scan

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ShieldCheck, Search, RefreshCw, Loader2, Sparkles } from 'lucide-react'
-import { getAuditLogs, getLeads, scanComplianceText } from '../api/client.js'
+import { ShieldCheck, ShieldAlert, Search, RefreshCw, Loader2, Sparkles, Lock } from 'lucide-react'
+import { getAuditLogs, getLeads, scanComplianceText, verifyAuditIntegrity } from '../api/client.js'
 import { EmptyStateIllustration, StatusDot } from '../components/EditorialUI.jsx'
 
 const STATUS_MAP = {
@@ -24,6 +24,21 @@ export default function ComplianceAudit() {
   const [scanText, setScanText] = useState(SAMPLE_UCPMP_TEST)
   const [scanResult, setScanResult] = useState(null)
   const [scanning, setScanning] = useState(false)
+
+  const [integrity, setIntegrity] = useState(null)
+  const [verifying, setVerifying] = useState(false)
+
+  const verifyIntegrity = async () => {
+    setVerifying(true)
+    try {
+      const res = await verifyAuditIntegrity()
+      setIntegrity(res.data)
+    } catch (e) {
+      setIntegrity({ verified: false, error: e.message })
+    } finally {
+      setVerifying(false)
+    }
+  }
 
   const load = async () => {
     setLoading(true)
@@ -103,6 +118,21 @@ export default function ComplianceAudit() {
           <RefreshCw size={13} /> Refresh
         </button>
       </header>
+
+      {/* Compact Enterprise Security Posture Strip */}
+      <div className="fade-up bg-surface border border-hairline rounded-md px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+        <div className="flex items-center gap-2 font-medium text-ink-primary">
+          <Lock size={13} className="text-pine" />
+          <span className="uppercase tracking-wider text-[11px] text-ink-muted">Security Posture</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+          <StatusDot tone="sage" label="SHA-256 Hash Chain: Active" />
+          <StatusDot tone="sage" label="LLM Prompt-Injection Firewall: Active" />
+          <StatusDot tone="sage" label="PII Redaction: Active" />
+          <StatusDot tone="sage" label="Server-Side RBAC & Rate Limiter: Active" />
+          <StatusDot tone="sage" label="Parameterized SQL: Verified" />
+        </div>
+      </div>
 
       {/* Hairline Consent KPI Strip */}
       <div className="fade-up stagger-1 bg-surface border border-hairline rounded-md grid grid-cols-2 md:grid-cols-5 divide-y md:divide-y-0 md:divide-x divide-hairline tabular-nums-data">
@@ -243,6 +273,14 @@ export default function ComplianceAudit() {
             <p className="text-xs text-ink-muted">Chronological ledger of consent checks, assignments, and model changes.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={verifyIntegrity}
+              disabled={verifying}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-pine hover:bg-pine-hover text-pine-fg rounded-xs text-xs font-medium transition-colors disabled:opacity-50"
+            >
+              {verifying ? <Loader2 size={13} className="animate-spin" /> : <ShieldCheck size={13} />}
+              Verify SHA-256 Audit Integrity
+            </button>
             <div className="flex items-center gap-2 bg-surface border border-hairline focus-within:border-pine rounded-xs px-3 py-1.5">
               <Search size={13} className="text-ink-muted" />
               <input
@@ -264,6 +302,34 @@ export default function ComplianceAudit() {
             </select>
           </div>
         </div>
+
+        {integrity && (
+          <div
+            className={`flex items-center justify-between flex-wrap gap-3 px-4 py-3 rounded-sm border text-xs ${
+              integrity.verified
+                ? 'bg-pine-soft border-pine/30 text-pine'
+                : 'bg-clay-soft border-clay/30 text-status-brick'
+            }`}
+          >
+            <div className="flex items-center gap-2 font-medium">
+              {integrity.verified ? <ShieldCheck size={16} /> : <ShieldAlert size={16} />}
+              {integrity.verified ? (
+                <span>
+                  Cryptographic Verification Passed — {integrity.total_records} audit records intact from genesis.
+                </span>
+              ) : (
+                <span>
+                  Integrity Alert — {integrity.error || `Tampered record ID(s): ${(integrity.tampered_ids || []).join(', ')}`}
+                </span>
+              )}
+            </div>
+            {integrity.chain_head_hash && (
+              <span className="font-mono text-[11px] opacity-90 tabular-nums-data">
+                Head: {integrity.chain_head_hash.slice(0, 16)}…
+              </span>
+            )}
+          </div>
+        )}
 
         <div className="bg-surface border border-hairline rounded-md overflow-hidden">
           {loading ? (

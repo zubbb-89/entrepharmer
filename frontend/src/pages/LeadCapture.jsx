@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Upload, FileText, Wand2, Loader2, CheckCircle2, AlertTriangle, PlusCircle, Sparkles, Play
+  Upload, FileText, Wand2, Loader2, CheckCircle2, AlertTriangle, PlusCircle, Sparkles, Play, ShieldAlert
 } from 'lucide-react'
 import {
   createLead, extractLead, extractLeadFile, importLeadsCSV, mergeLead,
@@ -281,9 +281,17 @@ export default function LeadCapture() {
       } else {
         res = await extractLead({ raw_text: extractText })
       }
-      setExtracted(res.data.extracted)
-      setExtractProvider(res.data.ai_provider || '')
-    } catch (e) { setExtracted({ error: e.message }) }
+      if (res.data?.blocked || res.data?.security_blocked) {
+        setExtracted({
+          error: res.data.reason || res.data.message || 'Blocked by Security Firewall.',
+          securityBlocked: true,
+        })
+        setExtractProvider(res.data.ai_provider || 'security-firewall')
+      } else {
+        setExtracted(res.data.extracted)
+        setExtractProvider(res.data.ai_provider || '')
+      }
+    } catch (e) { setExtracted({ error: e.message, securityBlocked: true }) }
     finally { setExtractLoading(false) }
   }
 
@@ -588,7 +596,13 @@ export default function LeadCapture() {
             </div>
           )}
           {extracted?.error && (
-            <div className="p-3 bg-clay-soft border border-clay/30 rounded-sm text-status-brick text-sm">{extracted.error}</div>
+            <div className="flex items-start gap-2.5 p-3.5 bg-clay-soft border border-clay/40 rounded-sm text-status-brick text-sm">
+              <ShieldAlert size={16} className="flex-shrink-0 mt-0.5" />
+              <div>
+                <p className="font-medium text-xs uppercase tracking-wider mb-0.5">Security Alert</p>
+                <p>{extracted.error}</p>
+              </div>
+            </div>
           )}
         </div>
       )}

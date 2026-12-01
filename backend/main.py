@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import Body, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from analytics import get_analytics_overview
@@ -45,6 +45,14 @@ from genai_copilot import (
     load_backend_env,
 )
 from ml_engine import get_scoring_weights, ml_engine, rescore_all_leads
+from security import (
+    ai_rate_limiter,
+    inspect_llm_input,
+    sanitize_csv_cell,
+    strip_html_tags,
+    validate_upload_file,
+    verify_audit_chain,
+)
 from schemas import (
     AssignRepRequest,
     AutoAssignPriorityRequest,
@@ -83,6 +91,57 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+
+def _is_ai_rate_limited_route(method: str, path: str) -> bool:
+    if method != "POST":
+        return False
+    if path in ("/api/leads/extract", "/api/copilot/chat", "/api/compliance/scan-text"):
+        return True
+    return path.startswith("/api/leads/") and (
+        "/copilot/" in path or path.endswith("/draft-email")
+    )
+
+
+def _attach_security_headers(response) -> None:
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+
+
+@app.middleware("http")
+async def security_and_rate_limit_middleware(request: Request, call_next):
+    rl_headers: Dict[str, str] = {}
+    if _is_ai_rate_limited_route(request.method, request.url.path):
+        client_ip = request.client.host if request.client else "unknown"
+        allowed, remaining, retry_after = ai_rate_limiter.check(client_ip)
+        rl_headers = {
+            "X-RateLimit-Limit": str(ai_rate_limiter.max_requests),
+            "X-RateLimit-Remaining": str(remaining),
+        }
+        if not allowed:
+            rl_headers["Retry-After"] = str(retry_after)
+            resp = JSONResponse(
+                status_code=429,
+                content={
+                    "detail": (
+                        f"Rate limit exceeded ({ai_rate_limiter.max_requests} AI requests per "
+                        f"{ai_rate_limiter.window_seconds}s). Please wait {retry_after}s before retrying."
+                    )
+                },
+                headers=rl_headers,
+            )
+            _attach_security_headers(resp)
+            return resp
+
+    response = await call_next(request)
+    for k, v in rl_headers.items():
+        response.headers[k] = v
+    _attach_security_headers(response)
+    return response
+
+
 cors_raw = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
 origins = [o.strip() for o in cors_raw.split(",") if o.strip()]
 app.add_middleware(
@@ -92,6 +151,25 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _enforce_manager_role(conn, actor_role: str, action: str, entity_type: str, entity_id: Optional[int] = None) -> None:
+    role_clean = (actor_role or "Sales Manager").strip()
+    if role_clean.lower() != "sales manager":
+        log_audit(
+            conn,
+            role_clean,
+            "RBAC_VIOLATION_BLOCKED",
+            entity_type,
+            entity_id,
+            "BLOCKED",
+            f"Denied {action}: role '{role_clean}' lacks Sales Manager privileges.",
+        )
+        conn.commit()
+        raise HTTPException(
+            status_code=403,
+            detail=f"RBAC Forbidden: '{role_clean}' cannot perform {action}. Sales Manager role required.",
+        )
 
 
 def _format_lead(row) -> Dict[str, Any]:
@@ -184,6 +262,9 @@ def create_lead(
     conn = get_connection()
     try:
         lead_dict = payload.model_dump()
+        for str_key in ("organization_name", "contact_name", "contact_role", "email", "phone", "inquiry_notes"):
+            if str_key in lead_dict and isinstance(lead_dict[str_key], str):
+                lead_dict[str_key] = strip_html_tags(lead_dict[str_key])
         if not payload.force_create:
             dup = detect_duplicate(conn, lead_dict)
             if dup["is_duplicate"]:
@@ -195,12 +276,12 @@ def create_lead(
                     "matched_lead": _format_lead(dup["matched_lead"]),
                 }
 
-        region = payload.region or TERRITORY_REGION_MAP.get(payload.territory, "South")
+        region = lead_dict.get("region") or TERRITORY_REGION_MAP.get(lead_dict["territory"], "South")
         lead_dict["region"] = region
         weights = get_scoring_weights(conn)
         score, prob, tier, breakdown = ml_engine.score_lead(lead_dict, weights)
         now = utc_now()
-        sup_until = compute_suppression_until(90) if payload.consent_status == "Opted-Out" else ""
+        sup_until = compute_suppression_until(90) if lead_dict["consent_status"] == "Opted-Out" else ""
 
         cur = conn.execute(
             """
@@ -215,26 +296,26 @@ def create_lead(
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', 1, ?, ?)
             """,
             (
-                payload.organization_name,
-                payload.contact_name,
-                payload.contact_role,
-                payload.email,
-                payload.phone,
-                payload.territory,
+                lead_dict["organization_name"],
+                lead_dict["contact_name"],
+                lead_dict["contact_role"],
+                lead_dict["email"],
+                lead_dict["phone"],
+                lead_dict["territory"],
                 region,
-                payload.segment,
-                payload.therapeutic_area,
-                payload.source_channel,
-                payload.estimated_value_lakhs,
-                payload.org_size_beds,
-                payload.urgency_score,
-                payload.engagement_score,
-                payload.decision_maker_level,
-                payload.consent_status,
+                lead_dict["segment"],
+                lead_dict["therapeutic_area"],
+                lead_dict["source_channel"],
+                lead_dict["estimated_value_lakhs"],
+                lead_dict["org_size_beds"],
+                lead_dict["urgency_score"],
+                lead_dict["engagement_score"],
+                lead_dict["decision_maker_level"],
+                lead_dict["consent_status"],
                 sup_until,
-                payload.stage,
-                payload.days_in_stage,
-                payload.inquiry_notes,
+                lead_dict["stage"],
+                lead_dict["days_in_stage"],
+                lead_dict["inquiry_notes"],
                 score,
                 prob,
                 tier,
@@ -281,6 +362,13 @@ async def extract_lead(
         result = extract_lead_from_input(raw_text=parsed.raw_text)
     else:
         file_bytes = await file.read() if file is not None else None
+        if file is not None:
+            try:
+                validate_upload_file(file.filename, file.content_type, file_bytes, kind="extract")
+            except ValueError as exc:
+                msg = str(exc)
+                status_code = 413 if "exceeds maximum" in msg else 400
+                raise HTTPException(status_code=status_code, detail=msg)
         result = extract_lead_from_input(
             raw_text=raw_text,
             file_bytes=file_bytes,
@@ -290,6 +378,30 @@ async def extract_lead(
 
     conn = get_connection()
     try:
+        if result.get("blocked"):
+            log_audit(
+                conn,
+                x_user_role,
+                "SECURITY_BLOCKED",
+                "lead_extract",
+                None,
+                "BLOCKED",
+                f"Firewall blocked /api/leads/extract ({result.get('category')}): {result.get('reason')}",
+            )
+            conn.commit()
+            return result
+
+        if result.get("redacted_pii"):
+            log_audit(
+                conn,
+                x_user_role,
+                "PII_REDACTED",
+                "lead_extract",
+                None,
+                "INFO",
+                f"Redacted PII categories {result['redacted_pii']} before LLM extraction.",
+            )
+
         org = (result.get("extracted") or {}).get("organization_name", "Unknown Org")
         log_audit(
             conn,
@@ -312,6 +424,13 @@ async def import_leads_csv(
     x_user_role: str = Header(default="Sales Manager"),
 ):
     raw = await file.read()
+    try:
+        validate_upload_file(file.filename, file.content_type, raw, kind="csv")
+    except ValueError as exc:
+        msg = str(exc)
+        status_code = 413 if "exceeds maximum" in msg else 400
+        raise HTTPException(status_code=status_code, detail=msg)
+
     text = raw.decode("utf-8-sig", errors="ignore")
     reader = csv.DictReader(io.StringIO(text))
 
@@ -324,32 +443,43 @@ async def import_leads_csv(
         weights = get_scoring_weights(conn)
         now = utc_now()
         for idx, row in enumerate(reader, start=1):
-            org = (row.get("organization_name") or "").strip()
-            contact = (row.get("contact_name") or "").strip()
+            org = sanitize_csv_cell(row.get("organization_name"))
+            contact = sanitize_csv_cell(row.get("contact_name"))
             if not org or not contact:
                 errors.append(f"Row {idx}: missing organization_name or contact_name")
+                continue
+
+            territory = sanitize_csv_cell(row.get("territory") or "Bengaluru") or "Bengaluru"
+            try:
+                est_val = float(row.get("estimated_value_lakhs") or 35.0)
+                beds = int(float(row.get("org_size_beds") or 200))
+                urg = float(row.get("urgency_score") or 0.65)
+                eng = float(row.get("engagement_score") or 0.65)
+                dm = int(float(row.get("decision_maker_level") or 2))
+            except ValueError:
+                errors.append(f"Row {idx}: invalid numeric field value (possible formula or malformed number)")
                 continue
 
             lead_dict = {
                 "organization_name": org,
                 "contact_name": contact,
-                "contact_role": (row.get("contact_role") or "Procurement Head").strip(),
-                "email": (row.get("email") or "").strip(),
-                "phone": (row.get("phone") or "").strip(),
-                "territory": (row.get("territory") or "Bengaluru").strip(),
-                "region": TERRITORY_REGION_MAP.get((row.get("territory") or "Bengaluru").strip(), "South"),
-                "segment": (row.get("segment") or "Hospital").strip(),
-                "therapeutic_area": (row.get("therapeutic_area") or "Oncology").strip(),
-                "source_channel": (row.get("source_channel") or "CSV Import").strip(),
-                "estimated_value_lakhs": float(row.get("estimated_value_lakhs") or 35.0),
-                "org_size_beds": int(float(row.get("org_size_beds") or 200)),
-                "urgency_score": float(row.get("urgency_score") or 0.65),
-                "engagement_score": float(row.get("engagement_score") or 0.65),
-                "decision_maker_level": int(float(row.get("decision_maker_level") or 2)),
-                "consent_status": (row.get("consent_status") or "Pending").strip(),
+                "contact_role": sanitize_csv_cell(row.get("contact_role") or "Procurement Head") or "Procurement Head",
+                "email": sanitize_csv_cell(row.get("email")),
+                "phone": sanitize_csv_cell(row.get("phone")),
+                "territory": territory,
+                "region": TERRITORY_REGION_MAP.get(territory, "South"),
+                "segment": sanitize_csv_cell(row.get("segment") or "Hospital") or "Hospital",
+                "therapeutic_area": sanitize_csv_cell(row.get("therapeutic_area") or "Oncology") or "Oncology",
+                "source_channel": sanitize_csv_cell(row.get("source_channel") or "CSV Import") or "CSV Import",
+                "estimated_value_lakhs": est_val,
+                "org_size_beds": beds,
+                "urgency_score": urg,
+                "engagement_score": eng,
+                "decision_maker_level": dm,
+                "consent_status": sanitize_csv_cell(row.get("consent_status") or "Pending") or "Pending",
                 "stage": "New",
                 "days_in_stage": 1,
-                "inquiry_notes": (row.get("inquiry_notes") or "").strip(),
+                "inquiry_notes": sanitize_csv_cell(row.get("inquiry_notes")),
             }
 
             dup = detect_duplicate(conn, lead_dict)
@@ -483,6 +613,9 @@ def update_lead(
 
         merged = dict(existing)
         updates = payload.model_dump(exclude_unset=True)
+        for str_key in ("organization_name", "contact_name", "contact_role", "email", "phone", "inquiry_notes"):
+            if str_key in updates and isinstance(updates[str_key], str):
+                updates[str_key] = strip_html_tags(updates[str_key])
 
         # DPDP Act 90-day suppression guard against re-consent spam (Opted-Out -> Pending / Transactional-Only)
         if (
@@ -723,10 +856,47 @@ def copilot_chat(
 ):
     conn = get_connection()
     try:
-        res = answer_pipeline_question(conn, payload.question, payload.role or x_user_role, payload.rep_id)
+        actor = payload.role or x_user_role
+        inspection = inspect_llm_input(payload.question)
+        if inspection["blocked"]:
+            log_audit(
+                conn,
+                actor,
+                "SECURITY_BLOCKED",
+                "copilot",
+                None,
+                "BLOCKED",
+                f"Firewall blocked /api/copilot/chat ({inspection['category']}): {inspection['reason']}",
+            )
+            conn.commit()
+            return {
+                "blocked": True,
+                "security_blocked": True,
+                "category": inspection["category"],
+                "reason": inspection["reason"],
+                "answer": f"Security Firewall Blocked ({inspection['category']}): {inspection['reason']}",
+                "provider": "security-firewall",
+                "ai_provider": "security-firewall",
+                "metrics_snapshot": {},
+            }
+
+        if inspection["redacted_pii"]:
+            log_audit(
+                conn,
+                actor,
+                "PII_REDACTED",
+                "copilot",
+                None,
+                "INFO",
+                f"Redacted PII categories {inspection['redacted_pii']} before Copilot chat query.",
+            )
+
+        res = answer_pipeline_question(conn, inspection["sanitized_text"], actor, payload.rep_id)
+        if inspection["redacted_pii"]:
+            res["redacted_pii"] = inspection["redacted_pii"]
         log_audit(
             conn,
-            payload.role or x_user_role,
+            actor,
             "COPILOT_CHAT",
             "copilot",
             None,
@@ -735,6 +905,15 @@ def copilot_chat(
         )
         conn.commit()
         return res
+    finally:
+        conn.close()
+
+
+@app.get("/api/compliance/verify-integrity")
+def verify_compliance_integrity():
+    conn = get_connection()
+    try:
+        return verify_audit_chain(conn)
     finally:
         conn.close()
 
@@ -863,6 +1042,7 @@ def rebalance_reps_endpoint(
 ):
     conn = get_connection()
     try:
+        _enforce_manager_role(conn, x_user_role, "REBALANCE_TERRITORIES", "sales_rep")
         return rebalance_overloaded_territories(
             conn,
             threshold_pct=payload.threshold_pct,
@@ -940,9 +1120,10 @@ def get_ml_metrics():
 
 @app.post("/api/ml/retrain")
 def retrain_ml(x_user_role: str = Header(default="Sales Manager")):
-    metrics = ml_engine.train()
     conn = get_connection()
     try:
+        _enforce_manager_role(conn, x_user_role, "ML_RETRAIN", "ml_engine")
+        metrics = ml_engine.train()
         count = rescore_all_leads(conn)
         log_audit(
             conn,
@@ -981,6 +1162,7 @@ def update_scoring_config(
 ):
     conn = get_connection()
     try:
+        _enforce_manager_role(conn, x_user_role, "UPDATE_SCORING_CONFIG", "scoring_config", 1)
         conn.execute(
             """
             UPDATE scoring_config

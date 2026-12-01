@@ -10,6 +10,7 @@ from rapidfuzz import fuzz
 from database import DEFAULT_SCORING_WEIGHTS, TERRITORY_REGION_MAP, log_audit, utc_now
 from genai_copilot import _call_gemini_vision_extract, _call_llm_text, load_backend_env
 from ml_engine import get_scoring_weights, ml_engine
+from security import inspect_llm_input, strip_html_tags
 
 load_backend_env()
 
@@ -117,6 +118,16 @@ def _deterministic_extract(raw_text: str) -> Dict[str, Any]:
     }
 
 
+def _sanitize_extracted_fields(data: Dict[str, Any]) -> Dict[str, Any]:
+    cleaned: Dict[str, Any] = {}
+    for k, v in data.items():
+        if isinstance(v, str):
+            cleaned[k] = strip_html_tags(v)
+        else:
+            cleaned[k] = v
+    return cleaned
+
+
 def extract_lead_from_input(
     raw_text: str = "",
     file_bytes: Optional[bytes] = None,
@@ -125,6 +136,7 @@ def extract_lead_from_input(
 ) -> Dict[str, Any]:
     extracted_text = raw_text.strip()
     ai_provider = "offline-nlp"
+    redacted_pii: List[str] = []
 
     if file_bytes:
         fname = (filename or "").lower()
@@ -137,7 +149,24 @@ def extract_lead_from_input(
             except Exception:
                 pass
         elif any(fname.endswith(ext) for ext in [".png", ".jpg", ".jpeg", ".webp"]) or ctype.startswith("image/"):
-            # Validate image via Pillow and try Gemini Vision
+            # Validate raw text companion notes first if present
+            if extracted_text:
+                pre_check = inspect_llm_input(extracted_text)
+                if pre_check["blocked"]:
+                    return {
+                        "blocked": True,
+                        "security_blocked": True,
+                        "category": pre_check["category"],
+                        "reason": pre_check["reason"],
+                        "message": pre_check["reason"],
+                        "extracted": {},
+                        "provider": "security-firewall",
+                        "ai_provider": "security-firewall",
+                    }
+                redacted_pii.extend(pre_check["redacted_pii"])
+                extracted_text = pre_check["sanitized_text"]
+
+            # Validate image integrity via Pillow and try Gemini Vision
             try:
                 img = Image.open(io.BytesIO(file_bytes))
                 img.verify()
@@ -148,7 +177,13 @@ def extract_lead_from_input(
                 base = _deterministic_extract(extracted_text or filename or "")
                 base.update({k: v for k, v in vision_data.items() if v not in (None, "")})
                 base["region"] = TERRITORY_REGION_MAP.get(base.get("territory", "Bengaluru"), "South")
-                return {"extracted": base, "provider": "gemini", "ai_provider": "gemini"}
+                return {
+                    "blocked": False,
+                    "extracted": _sanitize_extracted_fields(base),
+                    "redacted_pii": redacted_pii,
+                    "provider": "gemini",
+                    "ai_provider": "gemini",
+                }
             if not extracted_text:
                 extracted_text = f"Business card image uploaded ({filename or 'card.png'}). "
         else:
@@ -159,6 +194,21 @@ def extract_lead_from_input(
                 pass
 
     if extracted_text:
+        inspection = inspect_llm_input(extracted_text)
+        if inspection["blocked"]:
+            return {
+                "blocked": True,
+                "security_blocked": True,
+                "category": inspection["category"],
+                "reason": inspection["reason"],
+                "message": inspection["reason"],
+                "extracted": {},
+                "provider": "security-firewall",
+                "ai_provider": "security-firewall",
+            }
+        extracted_text = inspection["sanitized_text"]
+        redacted_pii.extend(p for p in inspection["redacted_pii"] if p not in redacted_pii)
+
         prompt = (
             "Extract structured B2B Life Sciences lead fields from this text. Return ONLY valid JSON with keys: "
             "organization_name, contact_name, contact_role, email, phone, territory, segment, therapeutic_area, "
@@ -176,12 +226,20 @@ def extract_lead_from_input(
                     base = _deterministic_extract(extracted_text)
                     base.update({k: v for k, v in parsed.items() if v not in (None, "")})
                     base["region"] = TERRITORY_REGION_MAP.get(base.get("territory", "Bengaluru"), "South")
-                    return {"extracted": base, "provider": ai_provider, "ai_provider": ai_provider}
+                    return {
+                        "blocked": False,
+                        "extracted": _sanitize_extracted_fields(base),
+                        "redacted_pii": redacted_pii,
+                        "provider": ai_provider,
+                        "ai_provider": ai_provider,
+                    }
                 except Exception:
                     pass
 
     return {
-        "extracted": _deterministic_extract(extracted_text or "Bengaluru Oncology Hospital inquiry"),
+        "blocked": False,
+        "extracted": _sanitize_extracted_fields(_deterministic_extract(extracted_text or "Bengaluru Oncology Hospital inquiry")),
+        "redacted_pii": redacted_pii,
         "provider": ai_provider,
         "ai_provider": ai_provider,
     }

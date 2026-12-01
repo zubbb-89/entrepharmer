@@ -7,13 +7,13 @@ STAGES_ORDER = ["New", "Qualified", "Proposal", "Negotiation", "Closed Won", "Cl
 def get_analytics_overview(
     conn, role: str = "Sales Manager", rep_id: Optional[int] = None
 ) -> Dict[str, Any]:
-    where_clause = ""
-    params: Tuple[Any, ...] = ()
     if role == "Sales Representative" and rep_id is not None:
-        where_clause = "WHERE assigned_rep_id = ?"
-        params = (rep_id,)
-
-    leads = [dict(r) for r in conn.execute(f"SELECT * FROM leads {where_clause}", params).fetchall()]
+        leads = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM leads WHERE assigned_rep_id = ?", (rep_id,)).fetchall()
+        ]
+    else:
+        leads = [dict(r) for r in conn.execute("SELECT * FROM leads").fetchall()]
     reps = [dict(r) for r in conn.execute("SELECT * FROM sales_reps").fetchall()]
 
     total_leads = len(leads)

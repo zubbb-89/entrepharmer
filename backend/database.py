@@ -5,6 +5,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from security import backfill_audit_chain, compute_audit_hash, get_latest_audit_hash
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -67,12 +69,15 @@ def log_audit(
     status: str,
     details: str,
 ) -> None:
+    ts = utc_now()
+    prev_hash = get_latest_audit_hash(conn)
+    record_hash = compute_audit_hash(prev_hash, ts, actor_role, action, entity_type, entity_id, status, details)
     conn.execute(
         """
-        INSERT INTO audit_logs (timestamp, actor_role, action, entity_type, entity_id, status, details)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO audit_logs (timestamp, actor_role, action, entity_type, entity_id, status, details, prev_hash, record_hash)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        (utc_now(), actor_role, action, entity_type, entity_id, status, details),
+        (ts, actor_role, action, entity_type, entity_id, status, details, prev_hash, record_hash),
     )
 
 
@@ -163,7 +168,9 @@ def init_db() -> None:
                 entity_type TEXT NOT NULL,
                 entity_id INTEGER,
                 status TEXT NOT NULL,
-                details TEXT NOT NULL
+                details TEXT NOT NULL,
+                prev_hash TEXT NOT NULL DEFAULT '',
+                record_hash TEXT NOT NULL DEFAULT ''
             );
 
             CREATE TABLE IF NOT EXISTS notifications (
@@ -201,7 +208,15 @@ def init_db() -> None:
             "UPDATE leads SET suppression_until = ? WHERE consent_status = 'Opted-Out' AND (suppression_until IS NULL OR suppression_until = '')",
             (default_sup,),
         )
+
+        # Safe migration for existing databases lacking audit hash chain columns
+        audit_cols = [r["name"] for r in conn.execute("PRAGMA table_info(audit_logs)").fetchall()]
+        if "prev_hash" not in audit_cols:
+            conn.execute("ALTER TABLE audit_logs ADD COLUMN prev_hash TEXT NOT NULL DEFAULT ''")
+        if "record_hash" not in audit_cols:
+            conn.execute("ALTER TABLE audit_logs ADD COLUMN record_hash TEXT NOT NULL DEFAULT ''")
         conn.commit()
+        backfill_audit_chain(conn)
     finally:
         conn.close()
 

@@ -11,7 +11,7 @@ const client = axios.create({
 client.interceptors.request.use((config) => {
   const role = localStorage.getItem('ep_role') || 'Sales Manager'
   const repId = localStorage.getItem('ep_rep_id') || ''
-  config.headers['x-user-role'] = role
+  config.headers['X-User-Role'] = role
   if (repId) config.headers['x-rep-id'] = repId
   return config
 })
@@ -59,9 +59,10 @@ export const rebalanceReps = (data = { threshold_pct: 85, dry_run: false }) => c
 export const handleRepsOnLeave = (data = { rep_ids: [], reassign_tiers: ['Hot', 'Warm', 'Cold'], assign_unassigned_priority_tiers: ['Hot'], dry_run: false }) =>
   client.post('/api/reps/handle-leave', data)
 
-// ── Compliance (UCPMP + DPDP) ──────────────────────────────────────────────
+// ── Compliance (UCPMP + DPDP + SHA-256 Integrity) ────────────────────────────
 export const scanComplianceText = (data) => client.post('/api/compliance/scan-text', data)
 export const requestReconsent = (leadId) => client.post(`/api/leads/${leadId}/request-reconsent`)
+export const verifyAuditIntegrity = () => client.get('/api/compliance/verify-integrity')
 
 // ── ML ─────────────────────────────────────────────────────────────────────
 export const getMLMetrics = () => client.get('/api/ml/metrics')

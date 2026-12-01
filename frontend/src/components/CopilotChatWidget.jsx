@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react'
-import { X, Send, Loader2, Sparkles } from 'lucide-react'
+import { X, Send, Loader2, Sparkles, ShieldAlert } from 'lucide-react'
 import { chatWithCopilot } from '../api/client.js'
 import { useRBAC } from '../App.jsx'
 
@@ -36,10 +36,14 @@ export default function CopilotChatWidget({ open, onClose }) {
           role: 'assistant',
           text: data.answer,
           provider: data.ai_provider,
+          securityBlocked: Boolean(data.blocked || data.security_blocked),
         },
       ])
     } catch (e) {
-      setMessages(prev => [...prev, { id: Date.now() + 1, role: 'assistant', text: e.message }])
+      setMessages(prev => [
+        ...prev,
+        { id: Date.now() + 1, role: 'assistant', text: e.message, securityBlocked: true },
+      ])
     } finally {
       setLoading(false)
     }
@@ -96,12 +100,21 @@ export default function CopilotChatWidget({ open, onClose }) {
                 className={`max-w-[88%] rounded-sm px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-line ${
                   msg.role === 'user'
                     ? 'bg-pine text-pine-fg'
+                    : msg.securityBlocked
+                    ? 'bg-clay-soft text-status-brick border border-clay/40'
                     : 'bg-subtle text-ink-primary border border-hairline'
                 }`}
               >
-                {msg.text}
+                {msg.securityBlocked && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider mb-1 text-status-brick">
+                    <ShieldAlert size={13} /> Security Firewall
+                  </span>
+                )}
+                <div>{msg.text}</div>
                 {msg.provider && (
-                  <span className="block text-[11px] mt-1.5 text-ink-muted">Source: {msg.provider}</span>
+                  <span className={`block text-[11px] mt-1.5 ${msg.securityBlocked ? 'text-status-brick/80' : 'text-ink-muted'}`}>
+                    Source: {msg.provider}
+                  </span>
                 )}
               </div>
             </div>

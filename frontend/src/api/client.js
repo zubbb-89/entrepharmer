@@ -42,6 +42,8 @@ export const mergeLead = (id, data) => client.post(`/api/leads/${id}/merge`, dat
 // ── Rep Assignment ──────────────────────────────────────────────────────────
 export const getRepRecommendations = (leadId) => client.get(`/api/leads/${leadId}/recommendations`)
 export const assignRep = (leadId, data) => client.post(`/api/leads/${leadId}/assign`, data)
+export const autoAssignPriorityLeads = (data = { priority_tiers: ['Hot'], dry_run: false }) =>
+  client.post('/api/leads/auto-assign-priority', data)
 
 // ── GenAI Copilot ───────────────────────────────────────────────────────────
 export const getCopilotSummary = (leadId) => client.post(`/api/leads/${leadId}/copilot/summary`)
@@ -54,6 +56,8 @@ export const chatWithCopilot = (data) => client.post('/api/copilot/chat', data)
 export const getReps = () => client.get('/api/reps')
 export const updateRep = (id, data) => client.patch(`/api/reps/${id}`, data)
 export const rebalanceReps = (data = { threshold_pct: 85, dry_run: false }) => client.post('/api/reps/rebalance', data)
+export const handleRepsOnLeave = (data = { rep_ids: [], reassign_tiers: ['Hot', 'Warm', 'Cold'], assign_unassigned_priority_tiers: ['Hot'], dry_run: false }) =>
+  client.post('/api/reps/handle-leave', data)
 
 // ── Compliance (UCPMP + DPDP) ──────────────────────────────────────────────
 export const scanComplianceText = (data) => client.post('/api/compliance/scan-text', data)

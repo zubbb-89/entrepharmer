@@ -13,7 +13,14 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from analytics import get_analytics_overview
-from assignment import assign_rep_to_lead, rebalance_overloaded_territories, recommend_reps_for_lead
+from assignment import (
+    RepUnavailableError,
+    assign_rep_to_lead,
+    auto_assign_priority_leads,
+    handle_reps_on_leave,
+    rebalance_overloaded_territories,
+    recommend_reps_for_lead,
+)
 from compliance import (
     compute_suppression_until,
     fix_ucpmp_violations,
@@ -40,10 +47,12 @@ from genai_copilot import (
 from ml_engine import get_scoring_weights, ml_engine, rescore_all_leads
 from schemas import (
     AssignRepRequest,
+    AutoAssignPriorityRequest,
     ComplianceScanRequest,
     CopilotChatRequest,
     EmailDraftRequest,
     ExtractTextRequest,
+    HandleLeaveRequest,
     LeadCreate,
     LeadMergeRequest,
     LeadUpdate,
@@ -128,7 +137,7 @@ def list_leads(
     conn = get_connection()
     try:
         query = """
-            SELECT l.*, r.name AS assigned_rep_name
+            SELECT l.*, r.name AS assigned_rep_name, r.availability_status AS assigned_rep_status
             FROM leads l
             LEFT JOIN sales_reps r ON l.assigned_rep_id = r.id
             WHERE 1=1
@@ -404,13 +413,31 @@ async def import_leads_csv(
         conn.close()
 
 
+@app.post("/api/leads/auto-assign-priority")
+def auto_assign_priority_endpoint(
+    payload: AutoAssignPriorityRequest,
+    x_user_role: str = Header(default="Sales Manager"),
+):
+    conn = get_connection()
+    try:
+        return auto_assign_priority_leads(
+            conn,
+            priority_tiers=payload.priority_tiers,
+            min_score=payload.min_score,
+            dry_run=payload.dry_run,
+            actor_role=x_user_role,
+        )
+    finally:
+        conn.close()
+
+
 @app.get("/api/leads/{lead_id}")
 def get_lead(lead_id: int):
     conn = get_connection()
     try:
         row = conn.execute(
             """
-            SELECT l.*, r.name AS assigned_rep_name
+            SELECT l.*, r.name AS assigned_rep_name, r.availability_status AS assigned_rep_status
             FROM leads l
             LEFT JOIN sales_reps r ON l.assigned_rep_id = r.id
             WHERE l.id = ?
@@ -590,10 +617,22 @@ def assign_rep_endpoint(
 ):
     conn = get_connection()
     try:
-        updated = assign_rep_to_lead(conn, lead_id, payload.rep_id, payload.rationale, x_user_role)
+        try:
+            updated = assign_rep_to_lead(conn, lead_id, payload.rep_id, payload.rationale, x_user_role)
+        except RepUnavailableError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
         if not updated:
             raise HTTPException(status_code=404, detail="Lead or Sales Rep not found")
-        return {"assigned": True, "lead": _format_lead(updated)}
+        row = conn.execute(
+            """
+            SELECT l.*, r.name AS assigned_rep_name, r.availability_status AS assigned_rep_status
+            FROM leads l
+            LEFT JOIN sales_reps r ON l.assigned_rep_id = r.id
+            WHERE l.id = ?
+            """,
+            (lead_id,),
+        ).fetchone()
+        return {"assigned": True, "lead": _format_lead(row or updated)}
     finally:
         conn.close()
 
@@ -757,6 +796,28 @@ def request_lead_reconsent(
         conn.close()
 
 
+@app.post("/api/reps/handle-leave")
+def handle_reps_leave_endpoint(
+    payload: HandleLeaveRequest,
+    x_user_role: str = Header(default="Sales Manager"),
+):
+    conn = get_connection()
+    try:
+        try:
+            return handle_reps_on_leave(
+                conn,
+                rep_ids=payload.rep_ids,
+                reassign_tiers=payload.reassign_tiers,
+                assign_unassigned_priority_tiers=payload.assign_unassigned_priority_tiers,
+                dry_run=payload.dry_run,
+                actor_role=x_user_role,
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+    finally:
+        conn.close()
+
+
 @app.post("/api/reps/rebalance")
 def rebalance_reps_endpoint(
     payload: RebalanceRequest,
@@ -796,6 +857,8 @@ def update_rep(
         if not row:
             raise HTTPException(status_code=404, detail="Sales Rep not found")
         avail = payload.availability_status or row["availability_status"]
+        if avail not in ("Available", "Busy", "On Leave"):
+            raise HTTPException(status_code=400, detail="availability_status must be Available, Busy, or On Leave")
         cap = payload.max_capacity if payload.max_capacity is not None else row["max_capacity"]
         conn.execute(
             "UPDATE sales_reps SET availability_status = ?, max_capacity = ? WHERE id = ?",
@@ -811,8 +874,23 @@ def update_rep(
             f"Updated {row['name']}: availability={avail}, max_capacity={cap}",
         )
         conn.commit()
+
+        reassignment_summary = None
+        if avail == "On Leave" and payload.auto_reassign_on_leave:
+            reassignment_summary = handle_reps_on_leave(
+                conn,
+                rep_ids=[rep_id],
+                reassign_tiers=["Hot", "Warm", "Cold"],
+                assign_unassigned_priority_tiers=[],
+                dry_run=False,
+                actor_role=x_user_role,
+            )
+
         updated = conn.execute("SELECT * FROM sales_reps WHERE id = ?", (rep_id,)).fetchone()
-        return _format_rep(updated)
+        res = _format_rep(updated)
+        if reassignment_summary is not None:
+            res["reassignment_summary"] = reassignment_summary
+        return res
     finally:
         conn.close()
 

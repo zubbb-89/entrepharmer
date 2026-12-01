@@ -99,7 +99,7 @@ Merge an incoming duplicate inquiry into existing lead `lead_id`, append inquiry
 ## 3. Smart Rep Assignment & Representatives
 
 ### `GET /api/leads/{lead_id}/recommendations`
-Evaluate all reps across 6 weighted factors and return Top `top_n` (default `3`, `1..10`) recommendations with XAI rationale.
+Evaluate all active (non-`On Leave`) reps across 6 weighted factors and return Top `top_n` (default `3`, `1..10`) recommendations with XAI rationale, plus `excluded_on_leave_reps` metadata.
 - **Response:**
 ```json
 {
@@ -130,17 +130,25 @@ Evaluate all reps across 6 weighted factors and return Top `top_n` (default `3`,
 ```
 
 ### `POST /api/leads/{lead_id}/assign`
-Assign representative `rep_id` to `lead_id`, update `active_leads` counts, create a notification, and log `LEAD_ASSIGNED`.
+Assign representative `rep_id` to `lead_id`, update `active_leads` counts, create a notification, and log `LEAD_ASSIGNED`. Rejects `On Leave` representatives with HTTP `400` and logs `LEAD_ASSIGNMENT_BLOCKED`.
 - **Request Body:** `{ "rep_id": 1, "rationale": "..." }`
+
+### `POST /api/leads/auto-assign-priority`
+Automatically assign unassigned open high-priority leads (`priority_tiers`, default `["Hot"]`) ordered by `conversion_score DESC` to the highest-scoring active representatives (strictly excluding `On Leave` reps), updating workloads and logging `HIGH_PRIORITY_LEAD_AUTO_ASSIGNED`.
+- **Request Body:** `{ "priority_tiers": ["Hot"], "min_score": null, "dry_run": false }`
 
 ### `GET /api/reps`
 List all 10 sales representatives with parsed specialties, segment expertise, capacity, and win rates.
 
 ### `PATCH /api/reps/{rep_id}`
-Update representative `availability_status` and/or `max_capacity`, logging `REP_UPDATED`.
+Update representative `availability_status` and/or `max_capacity`, logging `REP_UPDATED`. When `availability_status` becomes `"On Leave"` and `auto_reassign_on_leave` is `true` (default), automatically hands off that representative's active leads (prioritizing `Hot` leads first) to suitable active specialists.
+
+### `POST /api/reps/handle-leave`
+End-to-end leave continuity & high-priority dispatch workflow: marks specified `rep_ids` as `On Leave` (or detects reps already `On Leave`), reassigns their open leads (ordered `Hot` -> `Warm` -> `Cold`) to suitable active specialists using 6-factor scoring with cross-region fallback, and optionally auto-assigns unassigned high-priority (`Hot`) leads. Supports `dry_run: true` preview mode.
+- **Request Body:** `{ "rep_ids": [1, 5], "reassign_tiers": ["Hot", "Warm", "Cold"], "assign_unassigned_priority_tiers": ["Hot"], "dry_run": false }`
 
 ### `POST /api/reps/rebalance`
-Identify representatives above `threshold_pct` (default `85%`) capacity, preview (`dry_run: true`) or execute (`dry_run: false`) lead reassignments to available specialists in the same/adjacent territory, and log `WORKLOAD_REBALANCED`.
+Identify `On Leave` representatives with open leads and representatives above `threshold_pct` (default `85%`) capacity, preview (`dry_run: true`) or execute (`dry_run: false`) lead reassignments to suitable active specialists, and log `LEAVE_HANDOFF_REASSIGNED` / `WORKLOAD_REBALANCED`.
 - **Request Body:** `{ "threshold_pct": 85, "dry_run": false }`
 
 ---

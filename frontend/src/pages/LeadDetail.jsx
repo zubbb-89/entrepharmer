@@ -285,9 +285,11 @@ export default function LeadDetail() {
   const { role } = useRBAC()
   const [lead, setLead] = useState(null)
   const [recs, setRecs] = useState([])
+  const [excludedOnLeave, setExcludedOnLeave] = useState([])
   const [loading, setLoading] = useState(true)
   const [recsLoading, setRecsLoading] = useState(false)
   const [assigning, setAssigning] = useState(false)
+  const [assignFeedback, setAssignFeedback] = useState(null)
   const [consentUpdating, setConsentUpdating] = useState(false)
   const [complianceFeedback, setComplianceFeedback] = useState(null)
   const [activeTab, setActiveTab] = useState('overview')
@@ -313,6 +315,7 @@ export default function LeadDetail() {
     try {
       const r = await getRepRecommendations(id)
       setRecs(r.data.recommendations || [])
+      setExcludedOnLeave(r.data.excluded_on_leave_reps || [])
     } catch { }
     finally {
       setRecsLoading(false)
@@ -324,11 +327,14 @@ export default function LeadDetail() {
 
   const handleAssign = async (rep) => {
     setAssigning(true)
+    setAssignFeedback(null)
     try {
       await assignRep(id, { rep_id: rep.rep_id, rationale: rep.rationale })
       await Promise.all([load(), loadRecs()])
-    } catch { }
-    finally { setAssigning(false) }
+      setAssignFeedback({ success: `Assigned ${lead?.organization_name} to ${rep.name}.` })
+    } catch (e) {
+      setAssignFeedback({ error: e.message })
+    } finally { setAssigning(false) }
   }
 
   const handleConsentChange = async (newConsent) => {
@@ -448,6 +454,28 @@ export default function LeadDetail() {
           </div>
         </div>
       </header>
+
+      {/* On-Leave Owner Alert */}
+      {lead.assigned_rep_status === 'On Leave' && (
+        <div className="no-print fade-up flex items-center justify-between flex-wrap gap-3 p-3.5 bg-clay-soft border border-clay/35 rounded-sm text-xs text-status-brick">
+          <div className="flex items-center gap-2">
+            <AlertTriangle size={15} className="flex-shrink-0" />
+            <span>
+              <strong>Owner On Leave:</strong> {lead.assigned_rep_name} is currently On Leave. Reassign this {lead.priority_tier} opportunity to an active specialist.
+            </span>
+          </div>
+          {role !== 'Sales Representative' && recs[0] && (
+            <button
+              onClick={() => handleAssign(recs[0])}
+              disabled={assigning}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-pine hover:bg-pine-hover text-pine-fg rounded-xs font-medium disabled:opacity-50"
+            >
+              {assigning ? <Loader2 size={12} className="animate-spin" /> : <UserCheck size={12} />}
+              Reassign to {recs[0].name} ({recs[0].match_score}%)
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Editorial Underline Tabs */}
       <div className="no-print flex gap-6 border-b border-hairline">
@@ -585,6 +613,22 @@ export default function LeadDetail() {
               <RefreshCw size={12} className={recsLoading ? 'animate-spin' : ''} /> Refresh
             </button>
           </div>
+          {excludedOnLeave.length > 0 && (
+            <div className="p-3 bg-subtle border border-hairline rounded-sm text-xs text-ink-secondary">
+              <strong>On Leave Exclusion Applied:</strong> Excluded{' '}
+              {excludedOnLeave.map(r => `${r.name} (${r.territory})`).join(', ')} from matching.
+            </div>
+          )}
+          {assignFeedback?.error && (
+            <div className="p-3 bg-clay-soft border border-clay/30 rounded-sm text-xs text-status-brick">
+              {assignFeedback.error}
+            </div>
+          )}
+          {assignFeedback?.success && (
+            <div className="p-3 bg-pine-soft border border-pine/30 rounded-sm text-xs text-pine">
+              {assignFeedback.success}
+            </div>
+          )}
           {recsLoading ? (
             <div className="flex justify-center py-8"><Loader2 className="animate-spin text-pine" size={24} /></div>
           ) : (

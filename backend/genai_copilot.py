@@ -316,10 +316,18 @@ def answer_pipeline_question(
     total_val = round(sum(l["estimated_value_lakhs"] for l in leads), 1)
     opted_in = sum(1 for l in leads if l["consent_status"] == "Opted-In")
 
+    unassigned_hot = [
+        l for l in hot
+        if l["assigned_rep_id"] is None and l["stage"] not in ("Closed Won", "Closed Lost")
+    ]
+    on_leave_reps = [r for r in reps if r["availability_status"] == "On Leave"]
+
     context = {
         "role": role,
         "total_leads": total,
         "hot_leads": len(hot),
+        "unassigned_hot_count": len(unassigned_hot),
+        "on_leave_reps": [f"{r['name']} ({r['territory']})" for r in on_leave_reps],
         "stalled_deals_count": len(stalled),
         "stalled_orgs": [f"{l['organization_name']} ({l['days_in_stage']}d in {l['stage']})" for l in stalled[:5]],
         "total_pipeline_lakhs": total_val,
@@ -329,7 +337,7 @@ def answer_pipeline_question(
             for l in sorted(hot, key=lambda x: x["conversion_score"], reverse=True)[:5]
         ],
         "rep_capacities": [
-            f"{r['name']} ({r['territory']}): {r['active_leads']}/{r['max_capacity']}"
+            f"{r['name']} ({r['territory']}, {r['availability_status']}): {r['active_leads']}/{r['max_capacity']}"
             for r in reps
         ],
     }
@@ -342,7 +350,14 @@ def answer_pipeline_question(
 
     if not text:
         q = question.lower()
-        if "stall" in q or "risk" in q or "stuck" in q:
+        if "leave" in q or "absent" in q or "handoff" in q:
+            leave_str = ", ".join(context["on_leave_reps"]) or "None"
+            text = (
+                f"**{len(on_leave_reps)} rep(s) On Leave:** {leave_str}. "
+                f"There are currently **{len(unassigned_hot)} unassigned Hot lead(s)**; "
+                f"use Leave Continuity & Priority Dispatch on the Representatives page to reassign."
+            )
+        elif "stall" in q or "risk" in q or "stuck" in q:
             orgs = ", ".join(context["stalled_orgs"]) or "None"
             text = (
                 f"There are **{len(stalled)} stalled opportunities** (10+ days in stage). "
@@ -350,7 +365,10 @@ def answer_pipeline_question(
             )
         elif "hot" in q or "top" in q or "best" in q or "priority" in q:
             tops = "; ".join(context["top_hot_leads"]) or "No hot leads yet."
-            text = f"You have **{len(hot)} Hot leads** out of {total} total (₹{total_val}L pipeline). Top leads: {tops}."
+            text = (
+                f"You have **{len(hot)} Hot leads** ({len(unassigned_hot)} unassigned) out of {total} total "
+                f"(₹{total_val}L pipeline). Top leads: {tops}."
+            )
         elif "rep" in q or "workload" in q or "capacity" in q:
             caps = "; ".join(context["rep_capacities"][:5])
             text = f"Current rep workload snapshot: {caps}."

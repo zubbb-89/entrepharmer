@@ -70,6 +70,20 @@ class AssignRepRequest(BaseModel):
 class RepUpdateRequest(BaseModel):
     availability_status: Optional[str] = None
     max_capacity: Optional[int] = None
+    auto_reassign_on_leave: bool = True
+
+
+class AutoAssignPriorityRequest(BaseModel):
+    priority_tiers: List[str] = Field(default_factory=lambda: ["Hot"])
+    min_score: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    dry_run: bool = False
+
+
+class HandleLeaveRequest(BaseModel):
+    rep_ids: List[int] = Field(default_factory=list)
+    reassign_tiers: List[str] = Field(default_factory=lambda: ["Hot", "Warm", "Cold"])
+    assign_unassigned_priority_tiers: List[str] = Field(default_factory=lambda: ["Hot"])
+    dry_run: bool = False
 
 
 class ScoringConfigUpdate(BaseModel):

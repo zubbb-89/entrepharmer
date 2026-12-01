@@ -296,6 +296,13 @@ export default function Dashboard() {
                   <p className="text-xs text-ink-secondary mt-1 truncate">
                     {lead.contact_name} · {lead.contact_role}
                   </p>
+                  <p className={`text-[11px] mt-1.5 truncate ${
+                    !lead.assigned_rep_name || lead.assigned_rep_status === 'On Leave'
+                      ? 'text-status-brick font-medium'
+                      : 'text-ink-muted'
+                  }`}>
+                    Owner: {lead.assigned_rep_name ? `${lead.assigned_rep_name}${lead.assigned_rep_status === 'On Leave' ? ' (On Leave)' : ''}` : 'Unassigned'}
+                  </p>
                 </div>
 
                 <div className="pt-3 border-t border-hairline flex items-center justify-between text-xs text-ink-muted">
@@ -396,12 +403,16 @@ export default function Dashboard() {
           <div className="bg-surface border border-hairline rounded-md p-5 space-y-3.5 max-h-[268px] overflow-y-auto scrollbar-thin">
             {repWorkload.map(r => {
               const pct = r.utilization_pct
-              const overloaded = pct >= 85
+              const isLeave = r.availability_status === 'On Leave'
+              const overloaded = pct >= 85 || isLeave
               return (
                 <div key={r.id}>
-                  <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-ink-primary font-medium">{r.name}</span>
-                    <span className={`tabular-nums-data ${overloaded ? 'text-clay font-medium' : 'text-ink-muted'}`}>
+                  <div className="flex justify-between text-xs mb-1.5 gap-2">
+                    <span className="text-ink-primary font-medium truncate">
+                      {r.name}
+                      {isLeave && <span className="ml-1.5 text-[11px] text-status-brick font-medium">· On Leave</span>}
+                    </span>
+                    <span className={`tabular-nums-data flex-shrink-0 ${overloaded ? 'text-clay font-medium' : 'text-ink-muted'}`}>
                       {r.active_leads}/{r.max_capacity} · {pct}%
                     </span>
                   </div>

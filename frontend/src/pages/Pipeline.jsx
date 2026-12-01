@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Search, LayoutList, Columns, Loader2, ChevronRight } from 'lucide-react'
-import { getLeads } from '../api/client.js'
+import {
+  Search, LayoutList, Columns, Loader2, ChevronRight, UserCheck, CheckCircle2, AlertTriangle
+} from 'lucide-react'
+import { getLeads, autoAssignPriorityLeads } from '../api/client.js'
 import { useRBAC } from '../App.jsx'
 import { EmptyStateIllustration, StatusDot } from '../components/EditorialUI.jsx'
 
@@ -42,7 +44,9 @@ function LeadCard({ lead, onClick }) {
         <span className="font-medium text-pine">₹{lead.estimated_value_lakhs}L</span>
       </div>
       <div className="flex items-center justify-between mt-2 text-[11px] text-ink-muted">
-        <span>{lead.assigned_rep_name || 'Unassigned'}</span>
+        <span className={lead.assigned_rep_status === 'On Leave' || !lead.assigned_rep_name ? 'text-status-brick font-medium' : ''}>
+          {lead.assigned_rep_name ? `${lead.assigned_rep_name}${lead.assigned_rep_status === 'On Leave' ? ' (On Leave)' : ''}` : 'Unassigned'}
+        </span>
         {stalled && <span className="text-clay font-medium">Stalled {lead.days_in_stage}d</span>}
         {!stalled && lead.consent_status === 'Opted-Out' && <span className="text-status-brick">DPDP 90d</span>}
       </div>
@@ -61,6 +65,8 @@ export default function Pipeline() {
   const [filterStage, setFilterStage] = useState('')
   const [filterConsent, setFilterConsent] = useState('')
   const [stalledOnly, setStalledOnly] = useState(false)
+  const [autoAssigning, setAutoAssigning] = useState(false)
+  const [dispatchNotice, setDispatchNotice] = useState(null)
 
   const load = async () => {
     setLoading(true)
@@ -81,9 +87,35 @@ export default function Pipeline() {
 
   useEffect(() => { load() }, [role, repId, filterStage, filterTier, filterConsent, stalledOnly])
 
+  const handleAutoAssignHot = async () => {
+    setAutoAssigning(true)
+    setDispatchNotice(null)
+    try {
+      const res = await autoAssignPriorityLeads({ priority_tiers: ['Hot'], dry_run: false })
+      await load()
+      if (res.data.assigned_count === 0) {
+        setDispatchNotice({
+          success: 'All open high-priority (Hot) leads are already assigned to active representatives.',
+        })
+      } else {
+        const names = res.data.assignments.map(a => `${a.organization_name} -> ${a.to_rep_name}`).join('; ')
+        setDispatchNotice({
+          success: `Assigned ${res.data.assigned_count} high-priority lead(s) to suitable active reps: ${names}`,
+        })
+      }
+    } catch (e) {
+      setDispatchNotice({ error: e.message })
+    } finally {
+      setAutoAssigning(false)
+    }
+  }
+
   const byStage = (stage) => leads.filter(l => l.stage === stage)
   const totalValue = leads.reduce((s, l) => s + (l.estimated_value_lakhs || 0), 0)
   const stalledCount = leads.filter(l => l.days_in_stage >= 10 && !['Closed Won', 'Closed Lost'].includes(l.stage)).length
+  const unassignedHotCount = leads.filter(
+    l => !l.assigned_rep_id && l.priority_tier === 'Hot' && !['Closed Won', 'Closed Lost'].includes(l.stage)
+  ).length
 
   return (
     <div className="space-y-6">
@@ -96,27 +128,50 @@ export default function Pipeline() {
             {leads.length} opportunities · ₹{totalValue.toFixed(1)}L total value · {stalledCount} stalled 10+ days
           </p>
         </div>
-        <div className="flex items-center gap-1 border border-hairline bg-surface rounded-sm p-1">
-          <button
-            onClick={() => setView('table')}
-            aria-label="Table view"
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs text-xs font-medium transition-colors ${
-              view === 'table' ? 'bg-pine text-pine-fg' : 'text-ink-secondary hover:text-ink-primary'
-            }`}
-          >
-            <LayoutList size={14} /> Table
-          </button>
-          <button
-            onClick={() => setView('kanban')}
-            aria-label="Kanban view"
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs text-xs font-medium transition-colors ${
-              view === 'kanban' ? 'bg-pine text-pine-fg' : 'text-ink-secondary hover:text-ink-primary'
-            }`}
-          >
-            <Columns size={14} /> Stages
-          </button>
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {role === 'Sales Manager' && (
+            <button
+              onClick={handleAutoAssignHot}
+              disabled={autoAssigning}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-pine hover:bg-pine-hover text-pine-fg rounded-sm text-xs font-medium transition-colors disabled:opacity-50"
+            >
+              {autoAssigning ? <Loader2 size={13} className="animate-spin" /> : <UserCheck size={13} />}
+              Auto-Assign Hot Leads{unassignedHotCount > 0 ? ` (${unassignedHotCount})` : ''}
+            </button>
+          )}
+          <div className="flex items-center gap-1 border border-hairline bg-surface rounded-sm p-1">
+            <button
+              onClick={() => setView('table')}
+              aria-label="Table view"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs text-xs font-medium transition-colors ${
+                view === 'table' ? 'bg-pine text-pine-fg' : 'text-ink-secondary hover:text-ink-primary'
+              }`}
+            >
+              <LayoutList size={14} /> Table
+            </button>
+            <button
+              onClick={() => setView('kanban')}
+              aria-label="Kanban view"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs text-xs font-medium transition-colors ${
+                view === 'kanban' ? 'bg-pine text-pine-fg' : 'text-ink-secondary hover:text-ink-primary'
+              }`}
+            >
+              <Columns size={14} /> Stages
+            </button>
+          </div>
         </div>
       </header>
+
+      {dispatchNotice?.error && (
+        <div className="flex items-center gap-2 p-3 bg-clay-soft border border-clay/30 rounded-sm text-status-brick text-xs">
+          <AlertTriangle size={14} /> {dispatchNotice.error}
+        </div>
+      )}
+      {dispatchNotice?.success && (
+        <div className="flex items-center gap-2 p-3 bg-pine-soft border border-pine/30 rounded-sm text-pine text-xs">
+          <CheckCircle2 size={14} /> {dispatchNotice.success}
+        </div>
+      )}
 
       {/* Filters */}
       <div className="fade-up stagger-1 flex flex-wrap gap-2.5 items-center">
@@ -222,7 +277,9 @@ export default function Pipeline() {
                       <td className="py-3.5 px-4">
                         <StatusDot tone={TIER_TONE[l.priority_tier] || 'neutral'} label={l.priority_tier} />
                       </td>
-                      <td className="py-3.5 px-4 text-xs text-ink-muted">{l.assigned_rep_name || 'Unassigned'}</td>
+                      <td className={`py-3.5 px-4 text-xs ${l.assigned_rep_status === 'On Leave' || !l.assigned_rep_name ? 'text-status-brick font-medium' : 'text-ink-muted'}`}>
+                        {l.assigned_rep_name ? `${l.assigned_rep_name}${l.assigned_rep_status === 'On Leave' ? ' (On Leave)' : ''}` : 'Unassigned'}
+                      </td>
                       <td className="py-3.5 px-4 text-right">
                         <ChevronRight size={14} className="text-ink-muted inline" />
                       </td>

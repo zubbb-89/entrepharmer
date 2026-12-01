@@ -5,6 +5,7 @@ import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
 import httpx
 from dotenv import load_dotenv
@@ -100,8 +101,45 @@ def _call_gemini_native(
     return None
 
 
+def _is_localhost_url(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return host in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+
+
+def _call_ollama_chat(prompt: str, system_instruction: str = "") -> Optional[Tuple[str, str]]:
+    """Tier 2: Call local Ollama /api/chat, auto-skipping localhost URLs on Render."""
+    load_backend_env()
+    ollama_url = os.getenv("OLLAMA_BASE_URL", "").strip().rstrip("/")
+    if not ollama_url:
+        return None
+    is_cloud = os.getenv("RENDER", "").lower() == "true"
+    if is_cloud and _is_localhost_url(ollama_url):
+        return None
+
+    ollama_model = os.getenv("OLLAMA_MODEL", "qwen2.5:7b").strip() or "qwen2.5:7b"
+    messages: List[Dict[str, str]] = []
+    if system_instruction:
+        messages.append({"role": "system", "content": system_instruction})
+    messages.append({"role": "user", "content": prompt})
+
+    try:
+        with httpx.Client(timeout=httpx.Timeout(20.0, connect=2.0)) as http:
+            r = http.post(
+                f"{ollama_url}/api/chat",
+                json={"model": ollama_model, "messages": messages, "stream": False},
+            )
+            if r.status_code == 200:
+                data = r.json()
+                content = (data.get("message") or {}).get("content") or data.get("response") or ""
+                if str(content).strip():
+                    return str(content).strip(), f"ollama:{ollama_model}"
+    except Exception:
+        pass
+    return None
+
+
 def _call_llm_text(prompt: str, system_instruction: str = "") -> Tuple[str, str]:
-    """3-Tier Zero-Crash AI caller: Native Gemini -> Ollama -> offline-nlp."""
+    """3-Tier Zero-Crash AI caller: Native Gemini -> Ollama /api/chat -> offline-nlp."""
     gemini_text = _call_gemini_native(
         [{"text": prompt}],
         system_instruction=system_instruction,
@@ -110,23 +148,9 @@ def _call_llm_text(prompt: str, system_instruction: str = "") -> Tuple[str, str]
     if gemini_text:
         return gemini_text, "gemini"
 
-    # Tier 2: Local Ollama
-    ollama_url = os.getenv("OLLAMA_BASE_URL", "").strip().rstrip("/")
-    if ollama_url:
-        try:
-            ollama_model = os.getenv("OLLAMA_MODEL", "qwen2.5:7b").strip() or "qwen2.5:7b"
-            full_prompt = f"{system_instruction}\n\n{prompt}".strip() if system_instruction else prompt
-            with httpx.Client(timeout=8.0) as http:
-                r = http.post(
-                    f"{ollama_url}/api/generate",
-                    json={"model": ollama_model, "prompt": full_prompt, "stream": False},
-                )
-                if r.status_code == 200:
-                    data = r.json()
-                    if data.get("response"):
-                        return str(data["response"]).strip(), "ollama"
-        except Exception:
-            pass
+    ollama_res = _call_ollama_chat(prompt, system_instruction=system_instruction)
+    if ollama_res:
+        return ollama_res
 
     return "", "offline-nlp"
 
